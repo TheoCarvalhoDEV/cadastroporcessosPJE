@@ -1275,7 +1275,14 @@ const esqueletoLista = () => h("div", { class: "col g-10", style: "padding:8px 4
   [70, 60, 75].map(w => h("div", { class: "row" }, h("span", { class: "skel", style: "width:34px;height:34px;border-radius:16px" }),
     h("div", { class: "col grow g-6" }, h("span", { class: "skel", style: `height:11px;width:${w}%;display:block` }),
       h("span", { class: "skel", style: `height:9px;width:${w - 25}%;display:block` })))));
-async function carregarClientes() {
+// um pedido da lista por vez (antes, 10 juntos estouravam os 30 s): quem pede durante um pedido espera ele acabar e
+// todos juntos leem uma vez mais, para ver o que mudou depois que o pedido em curso começou
+let listaIndo = null, listaDeNovo = null;
+function carregarClientes() {
+  if (!listaIndo) return (listaIndo = lerClientes().finally(() => { listaIndo = null; }));
+  return listaDeNovo || (listaDeNovo = listaIndo.catch(() => {}).then(() => { listaDeNovo = null; return carregarClientes(); }));
+}
+async function lerClientes() {
   if (!carregouLista) encher($("#grupos"), esqueletoLista());  // na primeira leitura: esqueleto no lugar da lista
   try {
     const r = await api("/api/clientes");

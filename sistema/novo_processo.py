@@ -43,7 +43,7 @@ URL_NOVO_PROCESSO = "https://pje.tjmt.jus.br/pje/Processo/cadastrar.seam?newInst
 # Reabre um rascunho que existe (se foi excluído, o PJe responde "Erro inesperado")
 URL_RASCUNHO = "https://pje.tjmt.jus.br/pje/Processo/update.seam?idProcesso={}"
 
-# O documento não traz o CNPJ do executado; estes são os que o PJe tem cadastrados
+# CNPJ do réu quando a peça não traz nenhum (o da peça vale mais); são os que o PJe tem cadastrados
 CNPJ_CONHECIDO = {"ESTADO DE MATO GROSSO": "03507415000144"}
 
 # Como o robô identifica o processo pela inicial (sem .docx): jurisdição, competência e classe saem do endereçamento
@@ -194,7 +194,9 @@ def ler_docx(caminho):
     return dados
 
 
-@functools.lru_cache(maxsize=32)
+# ponytail: cabe a inicial de todos os clientes da lista (com 32 e 53 clientes, toda atualização relia todos os PDFs);
+# ~50 KB de texto cada. Com milhares de clientes, guardar em disco por data de modificação
+@functools.lru_cache(maxsize=1024)
 def _texto_do_pdf(caminho, modificado):
     return " ".join(" ".join((p.extract_text() or "") for p in PyPDF2.PdfReader(caminho).pages).split())
 
@@ -346,7 +348,8 @@ def dados_da_ia(caminho_pdf):
     if texto("reu_nome"):
         dados["entidade"] = texto("reu_nome")
     conhecido = CNPJ_CONHECIDO.get(texto("reu_nome").upper(), "")
-    doc = re.sub(r"\D", "", conhecido or texto("reu_cpf_cnpj"))  # o réu conhecido do escritório vale mais
+    doc = re.sub(r"\D", "", texto("reu_cpf_cnpj"))  # o CNPJ da peça vale mais; sem ele, o do réu conhecido
+    doc = doc if cpf_valido(doc) or cnpj_valido(doc) else re.sub(r"\D", "", conhecido)
     if cpf_valido(doc) or cnpj_valido(doc):
         dados["cnpj"] = formatar_documento(doc)
     for chave, campo in (("autor_tipo_pessoa", "pessoa ativo"), ("reu_tipo_pessoa", "pessoa passivo")):
@@ -463,12 +466,12 @@ def identificar(texto, nome_arquivo):
     if entidade:
         motivos["entidade"] = f'"em desfavor de {entidade}"'
     cnpj = None
-    if entidade and entidade.upper() in CNPJ_CONHECIDO:
-        motivos["cnpj"] = f"réu conhecido: o robô usa o CNPJ cadastrado no PJe ({formatar_documento(CNPJ_CONHECIDO[entidade.upper()])})"
-    elif entidade:
+    if entidade:  # o CNPJ da peça vale mais: o mesmo réu aparece com filiais diferentes (Estado: /0007-30, /0002-25)
         resto = depois[reu.end():][:600]
         cnpj = (achar(r"\[CNPJ\s*\]\s*sob o n\S*\s*(\d[\d./\s-]{16,20}\d)", onde=resto)
                 or primeiro_documento(resto, 14) or primeiro_documento(resto, 11))
+    if not cnpj and entidade and entidade.upper() in CNPJ_CONHECIDO:  # a peça não traz: o do réu conhecido
+        motivos["cnpj"] = f"réu conhecido: o robô usa o CNPJ cadastrado no PJe ({formatar_documento(CNPJ_CONHECIDO[entidade.upper()])})"
     reu_publico = identificar_pessoa(entidade, cnpj) == "ÓRGÃO PÚBLICO" if entidade else False
 
     # jurisdição -> competência -> classe, entre as opções do PJe; o que não der para identificar, o padrão do escritório

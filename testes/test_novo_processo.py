@@ -158,6 +158,14 @@ TEXTO_INICIAL = ("EXCELENTÍSSIMO SENHOR DOUTOR JUIZ DE DIREITO DA VARA ESPECIAL
                  "R$ 8.333,31")
 
 
+def test_cnpj_do_reu_vem_da_peca_e_o_conhecido_so_quando_ela_nao_traz():
+    com_cnpj = TEXTO_INICIAL.replace("pessoa jurídica ...", "pessoa jurídica, inscrita no [CNPJ/MF] sob o nº 03.507.415/0007 -30,")
+    with mock.patch.dict(robo.CNPJ_CONHECIDO, {"ESTADO DE MATO GROSSO": "03507415000144"}, clear=True):
+        assert robo.identificar(com_cnpj, "X.pdf")[0]["cnpj"] == "03.507.415/0007-30"
+        d, motivos = robo.identificar(TEXTO_INICIAL, "X.pdf")
+        assert d["cnpj"] is None and "réu conhecido" in motivos["cnpj"]  # preparar() usa o cadastrado
+
+
 def test_regras_tiram_da_inicial_o_que_o_docx_dava():
     d = robo.identificar(TEXTO_INICIAL, "Fulana de Tal Souza [Ação Execução].pdf")[0]
     assert d["jurisdição"] == "CUIABÁ CÍVEL"
@@ -930,7 +938,7 @@ def test_leitura_ia_entra_por_cima_das_regras():
         assert d["nome completo"] == "FULANA DE TAL SOUZA" and d["cpf"] == "111.444.777-35"
         assert d["valor da causa"] == "2.500,50" and d["endereço"].startswith("Rua A, 10")
         assert d["justiça gratuita"] == "SIM" and d["pedido de liminar ou antecipação de tutela"] == "NÃO"
-        assert d["cnpj"] == "03.507.415/0002-25"  # réu conhecido do escritório vale mais que o CNPJ da petição
+        assert d["cnpj"] == "03.507.415/0007-30"  # o CNPJ da petição vale mais que o do réu conhecido
         assert d["pessoa ativo"] == "FÍSICA" and d["pessoa passivo"] == "ÓRGÃO PÚBLICO"
         assert d["jurisdição"] == "CUIABÁ JUIZADOS"  # o que a IA não lê continua com as regras
         motivos = robo.motivos_da_inicial(pdf)
