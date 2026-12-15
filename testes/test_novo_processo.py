@@ -164,6 +164,9 @@ def test_cnpj_do_reu_vem_da_peca_e_o_conhecido_so_quando_ela_nao_traz():
         assert robo.identificar(com_cnpj, "X.pdf")[0]["cnpj"] == "03.507.415/0007-30"
         d, motivos = robo.identificar(TEXTO_INICIAL, "X.pdf")
         assert d["cnpj"] is None and "réu conhecido" in motivos["cnpj"]  # preparar() usa o cadastrado
+        with mock.patch.object(robo, "CNPJ_SEMPRE", {"ESTADO DE MATO GROSSO"}):  # Ajustes: "Sempre"
+            d, motivos = robo.identificar(com_cnpj, "X.pdf")
+            assert d["cnpj"] is None and "usar sempre" in motivos["cnpj"]
 
 
 def test_regras_tiram_da_inicial_o_que_o_docx_dava():
@@ -251,7 +254,7 @@ def test_pasta_sem_docx_funciona_so_com_a_inicial():
 
 def test_personalizacao_do_escritorio():
     """escritorio.json (gravado pela interface web) troca dicionário, padrão, prefixo/tipo dos anexos e rótulos do .docx."""
-    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
     antes = {n: getattr(robo, n) for n in nomes}
     pasta = tempfile.mkdtemp()
     arquivo = os.path.join(pasta, "escritorio.json")

@@ -12,7 +12,7 @@ import novo_processo as robo
 
 robo.ARQUIVO_HISTORICO = os.path.join(tempfile.mkdtemp(), "historico.jsonl")  # o relatório de verdade não recebe testes
 
-GLOBAIS = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+GLOBAIS = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
 
 
 def test_configuracao_e_correcao():
@@ -59,6 +59,12 @@ def test_configuracao_e_correcao():
             assert web.get("/api/escritorio").get_json()["assistente_feito"] is True
             assert robo.PREFIXO_ANEXO == "Anexo" and app_web.escritorio["nome"] == "Escritório Teste"
             assert robo.DICIONARIO[0]["assunto"] == "10433 - Dano Moral" and robo.PADRAO == {"jurisdição": "CUIABÁ CÍVEL"}
+            estado = {"ESTADO DE MATO GROSSO": "03507415000144"}
+            r = web.post("/api/escritorio", json={**corpo, "partes_conhecidas": estado, "cnpj_sempre": ["OUTRO RÉU"], "pje": {}})
+            assert r.status_code == 400 and "usar sempre" in r.get_json()["erro"]  # só réu conhecido pode ser "sempre"
+            r = web.post("/api/escritorio", json={**corpo, "partes_conhecidas": estado, "cnpj_sempre": list(estado), "pje": {}})
+            assert r.status_code == 200 and robo.CNPJ_SEMPRE == set(estado)
+            assert web.get("/api/escritorio").get_json()["cnpj_sempre"] == list(estado)
 
             # o modelo do escritório ("Nome do Autor") é lido; falta o resto: o cliente aparece com problema
             lista = web.get("/api/clientes").get_json()["clientes"]

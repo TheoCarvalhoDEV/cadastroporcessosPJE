@@ -45,6 +45,7 @@ URL_RASCUNHO = "https://pje.tjmt.jus.br/pje/Processo/update.seam?idProcesso={}"
 
 # CNPJ do réu quando a peça não traz nenhum (o da peça vale mais); são os que o PJe tem cadastrados
 CNPJ_CONHECIDO = {"ESTADO DE MATO GROSSO": "03507415000144"}
+CNPJ_SEMPRE = set()  # réus conhecidos marcados em Ajustes para usar o CNPJ cadastrado mesmo que a peça traga outro
 
 # Como o robô identifica o processo pela inicial (sem .docx): jurisdição, competência e classe saem do endereçamento
 # e da ação, escolhidas entre as opções reais do PJe (mapa_pje.json); ver identificar(). Assunto e matéria a inicial
@@ -102,7 +103,7 @@ ARQUIVO_HISTORICO = os.path.join(DADOS, "historico.jsonl")  # um acontecimento p
 def carregar_escritorio():
     """Personalização do escritório (escritorio.json, gravado pela interface web) por cima dos padrões acima.
     Sem o arquivo, valem os padrões. Devolve o que foi lido ({} sem arquivo)."""
-    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
+    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, CNPJ_SEMPRE, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
     if not os.path.exists(ARQUIVO_ESCRITORIO):
         return {}
     with open(ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
@@ -114,6 +115,7 @@ def carregar_escritorio():
                       for a in e["acoes"] if a.get("frases")]
     PADRAO = {k: v for k, v in e.get("padrao", PADRAO).items() if v}
     CNPJ_CONHECIDO = {k.upper().strip(): re.sub(r"\D", "", v) for k, v in e.get("partes_conhecidas", CNPJ_CONHECIDO).items()}
+    CNPJ_SEMPRE = {k.upper().strip() for k in e.get("cnpj_sempre", [])} & set(CNPJ_CONHECIDO)
     RACA_PADRAO = e.get("raca_padrao") or RACA_PADRAO
     PAUSA_SEGUNDOS = e.get("pausa_segundos", PAUSA_SEGUNDOS)
     PREFIXO_ANEXO = e.get("prefixo_anexo", PREFIXO_ANEXO)
@@ -348,7 +350,8 @@ def dados_da_ia(caminho_pdf):
     if texto("reu_nome"):
         dados["entidade"] = texto("reu_nome")
     conhecido = CNPJ_CONHECIDO.get(texto("reu_nome").upper(), "")
-    doc = re.sub(r"\D", "", texto("reu_cpf_cnpj"))  # o CNPJ da peça vale mais; sem ele, o do réu conhecido
+    # o CNPJ da peça vale mais; sem ele (ou com o réu marcado "sempre" em Ajustes), o do réu conhecido
+    doc = "" if texto("reu_nome").upper() in CNPJ_SEMPRE else re.sub(r"\D", "", texto("reu_cpf_cnpj"))
     doc = doc if cpf_valido(doc) or cnpj_valido(doc) else re.sub(r"\D", "", conhecido)
     if cpf_valido(doc) or cnpj_valido(doc):
         dados["cnpj"] = formatar_documento(doc)
@@ -466,12 +469,14 @@ def identificar(texto, nome_arquivo):
     if entidade:
         motivos["entidade"] = f'"em desfavor de {entidade}"'
     cnpj = None
-    if entidade:  # o CNPJ da peça vale mais: o mesmo réu aparece com filiais diferentes (Estado: /0007-30, /0002-25)
+    sempre = bool(entidade) and entidade.upper() in CNPJ_SEMPRE  # Ajustes: usar o cadastrado mesmo com outro na peça
+    if entidade and not sempre:  # o CNPJ da peça vale mais: o mesmo réu aparece com filiais diferentes (Estado: /0007-30, /0002-25)
         resto = depois[reu.end():][:600]
         cnpj = (achar(r"\[CNPJ\s*\]\s*sob o n\S*\s*(\d[\d./\s-]{16,20}\d)", onde=resto)
                 or primeiro_documento(resto, 14) or primeiro_documento(resto, 11))
-    if not cnpj and entidade and entidade.upper() in CNPJ_CONHECIDO:  # a peça não traz: o do réu conhecido
-        motivos["cnpj"] = f"réu conhecido: o robô usa o CNPJ cadastrado no PJe ({formatar_documento(CNPJ_CONHECIDO[entidade.upper()])})"
+    if not cnpj and entidade and entidade.upper() in CNPJ_CONHECIDO:  # a peça não traz (ou "sempre"): o do réu conhecido
+        motivos["cnpj"] = (f"réu conhecido{', marcado para usar sempre' if sempre else ''}: o robô usa o CNPJ cadastrado "
+                           f"no PJe ({formatar_documento(CNPJ_CONHECIDO[entidade.upper()])})")
     reu_publico = identificar_pessoa(entidade, cnpj) == "ÓRGÃO PÚBLICO" if entidade else False
 
     # jurisdição -> competência -> classe, entre as opções do PJe; o que não der para identificar, o padrão do escritório

@@ -348,7 +348,7 @@ def ver_escritorio():
         assistente_feito=bool(escritorio.get("assistente_feito")),  # o primeiro acesso (assistente da página) terminou
         pausa_segundos=robo.PAUSA_SEGUNDOS, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
         anexo_primeiro=robo.TIPOS_ANEXO[0], anexo_demais=robo.TIPOS_ANEXO[1], rotulos_docx=robo.ROTULOS_DOCX,
-        partes_conhecidas=robo.CNPJ_CONHECIDO, dicionario=robo.DICIONARIO, padrao=robo.PADRAO,
+        partes_conhecidas=robo.CNPJ_CONHECIDO, cnpj_sempre=sorted(robo.CNPJ_SEMPRE),dicionario=robo.DICIONARIO, padrao=robo.PADRAO,
         campos=CAMPOS, pessoas=list(robo.PESSOAS),
         pje={"cpf": pje.get("cpf", ""), "tem_senha": bool(pje.get("senha")), "tem_totp": bool(pje.get("totp_key"))})
 
@@ -379,6 +379,9 @@ def salvar_escritorio():
     for c, v in novo.get("partes_conhecidas", {}).items():
         if not robo.cnpj_valido(re.sub(r"\D", "", v)):
             erros.append(f"CNPJ de '{c}' inválido")
+    sempre = novo.get("cnpj_sempre", [])
+    if not isinstance(sempre, list) or any(n not in novo.get("partes_conhecidas", {}) for n in sempre):
+        erros.append("réu marcado para usar sempre o CNPJ precisa estar nos réus conhecidos")
     for t in novo.get("dicionario", []):
         if not t.get("frases"):
             erros.append(f"a linha do dicionário com o assunto '{t.get('assunto') or 'vazio'}' precisa de pelo menos uma palavra")
