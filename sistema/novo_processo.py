@@ -38,6 +38,7 @@ SEGREDO = f"projects/{PROJETO}/secrets/pje-login-{os.environ.get('ROBO_ESCRITORI
 MODELO_IA = "gemini-3.8-flash"
 ARQUIVO_LEITURA_IA = "leitura_ia.json"  # na pasta do cliente: a leitura da IA, valendo enquanto o PDF não mudar
 URL_LOGIN = "https://pje.tjmt.jus.br/pje/login.seam"
+ORIGENS_PJEOFFICE = ("https://pje.tjmt.jus.br", "https://sso.cloud.pje.jus.br")  # páginas do PJe que chamam o PJeOffice
 # Mesmo link do menu "Processo > Novo processo"
 URL_NOVO_PROCESSO = "https://pje.tjmt.jus.br/pje/Processo/cadastrar.seam?newInstance=true"
 # Reabre um rascunho que existe (se foi excluído, o PJe responde "Erro inesperado")
@@ -83,6 +84,7 @@ ARQUIVO_CORRECOES = "correcoes.json"  # correções feitas na interface, dentro 
 # Pausa (segundos) depois de cada ação, para acompanhar na tela etapa por etapa.
 # O elemento que o robô vai mexer fica contornado de vermelho. 0 = velocidade normal.
 PAUSA_SEGUNDOS = 3
+ASSINAR = False  # Ajustes: assinar os documentos no fim. Só no modo local: o PJeOffice e o certificado A1 estão neste PC
 
 TENTATIVAS_AUTOMATICAS = 2  # por etapa, antes de pausar e pedir ajuda
 ESPERA_PJE_FORA = 30        # segundos, quando o PJe responde com erro ou não carrega
@@ -103,7 +105,7 @@ ARQUIVO_HISTORICO = os.path.join(DADOS, "historico.jsonl")  # um acontecimento p
 def carregar_escritorio():
     """Personalização do escritório (escritorio.json, gravado pela interface web) por cima dos padrões acima.
     Sem o arquivo, valem os padrões. Devolve o que foi lido ({} sem arquivo)."""
-    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, CNPJ_SEMPRE, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
+    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, CNPJ_SEMPRE, ASSINAR, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
     if not os.path.exists(ARQUIVO_ESCRITORIO):
         return {}
     with open(ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
@@ -118,6 +120,7 @@ def carregar_escritorio():
     CNPJ_SEMPRE = {k.upper().strip() for k in e.get("cnpj_sempre", [])} & set(CNPJ_CONHECIDO)
     RACA_PADRAO = e.get("raca_padrao") or RACA_PADRAO
     PAUSA_SEGUNDOS = e.get("pausa_segundos", PAUSA_SEGUNDOS)
+    ASSINAR = bool(e.get("assinar_no_fim")) and not SERVIDOR
     PREFIXO_ANEXO = e.get("prefixo_anexo", PREFIXO_ANEXO)
     TIPOS_ANEXO = (e.get("anexo_primeiro") or TIPOS_ANEXO[0], e.get("anexo_demais") or TIPOS_ANEXO[1])
     ROTULOS_DOCX = {k.lower().strip(): v for k, v in e.get("rotulos_docx", ROTULOS_DOCX).items() if k.strip()}
@@ -781,6 +784,10 @@ def abrir_navegador():
             sys.exit("O robô usa o Google Chrome deste computador e não o encontrou. Instale o Chrome e tente de novo.")
         raise
     contexto.set_default_timeout(30000)
+    # o PJe fala com o PJeOffice deste computador (localhost:8800); sem isto o Chrome pergunta "acessar outros apps e
+    # serviços neste dispositivo" a cada assinatura. Só os endereços do PJe (login e TJMT); os outros sites continuam perguntando
+    for origem in ORIGENS_PJEOFFICE:
+        contexto.grant_permissions(["local-network-access"], origin=origem)
     pagina = contexto.pages[0] if contexto.pages else contexto.new_page()
 
     def alerta(dialogo):
@@ -1589,6 +1596,45 @@ def documentos(d, inicial, anexos, refazendo=False):
     esperar_ate(lambda: assinar_liberado(d))
 
 
+ESPERA_ASSINATURA = 180  # s: o PJeOffice pode pedir a senha do certificado A1 na tela deste computador
+PJEOFFICE_FORA = "[id='mpPJeOfficeIndisponivelContainer']"  # janela do PJe "O aplicativo PJeOffice não está disponível!"
+
+
+def assinar(d, refazendo=False, cliente=""):
+    """Clica em 'Assinar documento(s)' (aba Incluir petições) e espera o PJeOffice deste computador assinar com o
+    certificado A1. NÃO protocola: protocolar continua com o advogado."""
+    if refazendo:  # rascunho reaberto: volta para a aba dos documentos
+        clicar(d, "[id='novoAnexo_lbl']")
+    try:
+        esperar_ate(lambda: assinar_liberado(d))
+    except TempoEsgotado:
+        raise Problema("O botão 'Assinar documento(s)' não está disponível. Se os documentos já estão assinados, "
+                       "clique em Continuar; senão, assine à mão no PJe e clique em Continuar.")
+    clicar(d, "#btn-assinador")
+
+    def situacao():
+        fora = d.query_selector(PJEOFFICE_FORA)
+        if fora and fora.is_visible():
+            return "sem PJeOffice"
+        if d.query_selector("text=Documento(s) assinado(s) com sucesso"):  # o que o PJe do TJMT mostra (15/12/2026)
+            return "assinado"
+        botao = d.query_selector("#btn-assinador")
+        return "assinado" if not botao or not botao.is_visible() or valor(botao) != "Assinar documento(s)" else None
+
+    # "assinado" = a mensagem de sucesso do PJe, ou o botão sumiu/mudou; e continua assim 3 s depois (o PJe não
+    # reclamou do PJeOffice). A foto em erros/ ("etapa assinatura") mostra como ficou.
+    try:
+        fim = esperar_ate(lambda: situacao() and (time.sleep(3) or situacao()), ESPERA_ASSINATURA, 1)
+    except TempoEsgotado:
+        raise Problema(f"O PJeOffice não terminou de assinar em {ESPERA_ASSINATURA // 60} minutos. Confira se ele "
+                       "pediu a senha do certificado; se já assinou, clique em Continuar.")
+    if fim == "sem PJeOffice":
+        raise Problema("O PJeOffice não está aberto neste computador. Abra o PJeOffice e clique em Repetir.")
+    aguardar(d)
+    guardar_tela(cliente, "assinatura")  # prova do que o PJe mostrou depois de assinar
+    log("Documentos assinados pelo PJeOffice.")
+
+
 def continuar_documentos(d, anexos, ja, total):
     """Retoma o envio de onde parou. Os documentos sobem na ordem (inicial, DOC 01, DOC 02...), então com `ja`
     no rascunho faltam os anexos a partir do DOC `ja`. Volta à aba Incluir petições e manda só esses."""
@@ -1721,6 +1767,12 @@ ETAPAS = [  # (nome, função(driver, cliente, refazendo))
     ("Características", lambda d, c, r: caracteristicas(d, c["dados"])),
     ("Petições e documentos", lambda d, c, r: documentos(d, c["inicial"], c["anexos"], r)),
 ]
+ETAPA_ASSINATURA = ("Assinatura", lambda d, c, r: assinar(d, r, os.path.basename(c["pasta"])))
+
+
+def etapas_do_cadastro():
+    """As 6 etapas e, se ligada em Ajustes (só no modo local), a assinatura no fim."""
+    return ETAPAS + [ETAPA_ASSINATURA] if ASSINAR else ETAPAS
 
 
 ARQUIVO_RASCUNHO = "rascunho.json"  # na pasta do cliente: o rascunho que o robô já criou no PJe
@@ -1782,8 +1834,9 @@ def cadastrar(cliente):
     id_rascunho = continuar_rascunho(cliente["pasta"])
     continuando = bool(id_rascunho)  # rascunho de antes: toda etapa confere o que já existe (documentos não sobem 2x)
     recarregar = False
-    for n, (nome, etapa) in enumerate(ETAPAS, 1):
-        log(f"== Etapa {n}/{len(ETAPAS)}: {nome} ==")
+    etapas = etapas_do_cadastro()
+    for n, (nome, etapa) in enumerate(etapas, 1):
+        log(f"== Etapa {n}/{len(etapas)}: {nome} ==")
         if n == 1 and id_rascunho:
             log("Etapa 1/6 já feita: o rascunho existe.")
             continue
@@ -1827,11 +1880,14 @@ def cadastrar(cliente):
                 sys.exit("Não achei o número do rascunho (idProcesso) na página depois dos Dados iniciais.")
             log(f"Rascunho criado: {URL_RASCUNHO.format(id_rascunho)}")
             salvar_rascunho(cliente["pasta"], id_rascunho)
-        log(f"Etapa {n}/{len(ETAPAS)} concluída.")
+        log(f"Etapa {n}/{len(etapas)} concluída.")
 
-    avisos.append("Documentos enviados mas NÃO assinados: confira e clique em 'Assinar documento(s)' antes de protocolar.")
+    if ETAPA_ASSINATURA in etapas:
+        avisos.append("Documentos assinados com o certificado (PJeOffice): confira na aba Protocolar inicial antes de protocolar.")
+    else:
+        avisos.append("Documentos enviados mas NÃO assinados: confira e clique em 'Assinar documento(s)' antes de protocolar.")
     pendencias = list(dict.fromkeys(avisos))  # etapa refeita pode repetir aviso
-    log("Pronto. O processo NÃO foi assinado nem protocolado. Pendências:")
+    log(f"Pronto. O processo {'foi assinado mas NÃO foi' if ETAPA_ASSINATURA in etapas else 'NÃO foi assinado nem'} protocolado. Pendências:")
     for a in pendencias:
         log(f"  - {a}")
     return pendencias

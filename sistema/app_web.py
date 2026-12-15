@@ -335,7 +335,7 @@ def ver_estado():
     desde = request.args.get("desde", 0, type=int)
     return jsonify(tarefa=estado["tarefa"], atual=estado["atual"], pausa=estado["pausa"],
                    resultados=estado["resultados"], log=estado["log"][desde:], total=len(estado["log"]),
-                   etapas=[n for n, _ in robo.ETAPAS], autenticador=estado["autenticador"],
+                   etapas=[n for n, _ in robo.etapas_do_cadastro()], autenticador=estado["autenticador"],
                    teste_login=estado["teste_login"], ia_lidas=estado["ia_lidas"], ia_lendo=estado["ia_lendo"],
                    ia_segundos=int(time.time() - estado["ia_desde"]) if estado["ia_lendo"] else 0, ia_ultima=estado["ia_ultima"])
 
@@ -346,7 +346,7 @@ def ver_escritorio():
     return jsonify(servidor=robo.SERVIDOR, ia=robo.IA,
         nome=escritorio.get("nome", ""), cor=escritorio.get("cor", COR_PADRAO), logo=escritorio.get("logo", ""), pasta_clientes=raiz(),
         assistente_feito=bool(escritorio.get("assistente_feito")),  # o primeiro acesso (assistente da página) terminou
-        pausa_segundos=robo.PAUSA_SEGUNDOS, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
+        pausa_segundos=robo.PAUSA_SEGUNDOS, assinar_no_fim=robo.ASSINAR, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
         anexo_primeiro=robo.TIPOS_ANEXO[0], anexo_demais=robo.TIPOS_ANEXO[1], rotulos_docx=robo.ROTULOS_DOCX,
         partes_conhecidas=robo.CNPJ_CONHECIDO, cnpj_sempre=sorted(robo.CNPJ_SEMPRE),dicionario=robo.DICIONARIO, padrao=robo.PADRAO,
         campos=CAMPOS, pessoas=list(robo.PESSOAS),
@@ -388,6 +388,7 @@ def salvar_escritorio():
     if erros:
         abort(400, "Confira: " + "; ".join(erros) + ".")
     novo["pausa_segundos"] = float(novo.get("pausa_segundos") or 0)
+    novo["assinar_no_fim"] = novo.get("assinar_no_fim") is True and not robo.SERVIDOR  # servidor: sem certificado, não assina
     robo.gravar_json(robo.ARQUIVO_ESCRITORIO, novo)
     antigo = robo.ler_config()
     config = dict(antigo)  # o config.json tem outras chaves (folder_path, headless): mantém
@@ -854,7 +855,7 @@ def relatorio(eventos, periodo, hoje):
         "minutos": round(sum(c.get("segundos", 0) for c in prontos) / len(prontos) / 60, 1) if prontos else None,
         "pausas": len(pausas), "sozinho": len(sozinho),
         "etapas": [{"etapa": n, "pausas": sum(p.get("etapa") == n for p in pausas),
-                    "sozinho": sum(s.get("etapa") == n for s in sozinho)} for n, _ in robo.ETAPAS],
+                    "sozinho": sum(s.get("etapa") == n for s in sozinho)} for n, _ in robo.etapas_do_cadastro()],
         "problemas": problemas,
         "campos": [{"campo": NOMES.get(c, c), "vezes": n} for c, n in campos.most_common()],
         "ultimos": cadastros[::-1][:20],

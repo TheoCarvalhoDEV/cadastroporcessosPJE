@@ -784,7 +784,7 @@
     <span class="t-2xl" id="inicio-titulo" style="font-weight:800">Enviar pastas de clientes</span>
     <span class="t-2 t-base">Arraste para cá ou clique. Uma pasta por cliente, em .pdf e .docx.</span>
   </button>
-  <p class="t-2 t-base" style="text-align:center">O robô deixa como rascunho. Assinar e protocolar fica com você.</p>
+  <p class="t-2 t-base" style="text-align:center" id="inicio-dica">O robô deixa como rascunho. Assinar e protocolar fica com você.</p>
 </main>
 
 <main id="tela-cadastro" class="main" hidden>
@@ -1377,8 +1377,11 @@ function desenharRodape() {
   $("#cadastrar-txt").textContent = enviandoCadastro ? "Enviando ao robô…" : n ? `Cadastrar ${n} no PJe` : "Cadastrar no PJe";
   $("#atualizar").disabled = ocupado;
   $("#rodape-dica").textContent = est.tarefa === "mapear" ? "O robô está lendo as opções do PJe. Espere terminar para cadastrar."
-    : "O robô deixa como rascunho. Assinar e protocolar fica com você.";
+    : quemAssina();
+  $("#inicio-dica").textContent = quemAssina();
 }
+const quemAssina = () => cfg && cfg.assinar_no_fim && !cfg.servidor ? "O robô anexa e assina (PJeOffice). Conferir e protocolar fica com você."
+  : "O robô deixa como rascunho. Assinar e protocolar fica com você.";
 $("#atualizar").addEventListener("click", carregarClientes);
 async function cadastrar(nomes) {
   if (!nomes.length || enviandoCadastro) return;
@@ -2224,7 +2227,8 @@ const checkAnimado = (tamanho, classe) => svg("svg", { class: "ic " + classe, vi
   svg("path", { class: "check-draw", d: "M20 6 9 17l-5-5" }));
 function cartaoPronto(nome, res) {
   const [principal, acao] = partesDoNome(nome), b = blocoDoCliente(nome), dur = entre(b.comeco, b.fim), total = est.etapas.length || 6;
-  const outras = (res.pendencias || []).filter(x => !/NÃO assinados/.test(x));
+  const assinou = (res.pendencias || []).some(x => /^Documentos assinados/.test(x));
+  const outras = (res.pendencias || []).filter(x => !/NÃO assinados|^Documentos assinados/.test(x));
   return h("div", { class: "card cartao-pronto" },
     h("div", { class: "pronto-cab" },
       h("span", { class: "selo-check" }, checkAnimado(30, "")),
@@ -2234,7 +2238,8 @@ function cartaoPronto(nome, res) {
       b.rascunho ? h("a", { class: "btn btn-p btn-lg", href: b.rascunho, target: "_blank", rel: "noopener" }, ic("link"), "Abrir o rascunho no PJe") : null),
     h("div", { class: "pronto-corpo" },
       h("div", { class: "col g-10 min-0", style: "flex:1 1 260px" }, h("span", { class: "lbl" }, "Falta você fazer no PJe"),
-        pendencia("Assinar os documentos antes de protocolar.", "O robô não assina."), pendencia("Conferir e protocolar.", "O robô não protocola."),
+        assinou ? pendencia("Conferir a assinatura na aba Protocolar inicial.", "O robô assinou pelo PJeOffice.")
+          : pendencia("Assinar os documentos antes de protocolar.", "O robô não assina."), pendencia("Conferir e protocolar.", "O robô não protocola."),
         outras.map(x => h("div", { class: "row t-sm a-ini g-10" }, h("span", { class: "tick", style: "border-color:var(--warn)" }), h("span", { class: "quebra" }, x)))),
       h("div", { class: "col g-6 min-0", style: "flex:1 1 220px" }, h("span", { class: "lbl" }, "Como foi"),
         h("span", { class: "t-sm" }, h("b", {}, `${total} de ${total}`), " etapas preenchidas"),
@@ -2427,6 +2432,11 @@ function cfgAvancado() {
     bloco("Quando a inicial não diz", "Matéria, jurisdição, competência, classe e raça/cor que o robô usa como padrão",
       Object.values(cfg.padrao).some(Boolean) ? "Com padrão" : "Tudo pela inicial", cfgPadrao),
     bloco("Quem manda em cada campo", "Quando duas fontes discordam, vale a de cima", "4 fontes", cfgOrdem),
+    cfg.servidor ? null : bloco("Assinar os documentos no fim", "Depois de anexar tudo, o robô clica em Assinar e o PJeOffice deste computador assina com o certificado",
+      cfg.assinar_no_fim ? "Assina" : "Não assina", () => [
+        h("label", { class: "row t-sm marcar" }, h("input", { type: "checkbox", checked: !!cfg.assinar_no_fim,
+          onchange: ev => { cfg.assinar_no_fim = ev.target.checked; mudou(); } }), "Assinar os documentos quando terminar de anexar"),
+        h("p", { class: "t-xs t-3" }, "Precisa do PJeOffice aberto neste computador com o certificado A1. Se ele pedir a senha do certificado, digite na janela dele. O robô não protocola: conferir e protocolar continua com você.")]),
     cfg.servidor ? null : bloco("Pausa entre as ações do robô", "Para dar tempo de acompanhar o robô no Chrome", fmtPausa(cfg.pausa_segundos), () => {
       const valor = h("b", {}, fmtPausa(cfg.pausa_segundos));
       return campo(h("span", { class: "row" }, h("span", { class: "grow" }, "Pausa entre as ações"), valor),

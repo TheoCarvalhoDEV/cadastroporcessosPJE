@@ -254,7 +254,7 @@ def test_pasta_sem_docx_funciona_so_com_a_inicial():
 
 def test_personalizacao_do_escritorio():
     """escritorio.json (gravado pela interface web) troca dicionário, padrão, prefixo/tipo dos anexos e rótulos do .docx."""
-    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
     antes = {n: getattr(robo, n) for n in nomes}
     pasta = tempfile.mkdtemp()
     arquivo = os.path.join(pasta, "escritorio.json")
@@ -433,6 +433,44 @@ def test_parte_orgao_publico_pelo_cnpj():
     assert ("digitar", "input[id$=':preCadastroPessoaFisica_cnpjPessoaJuridica']", "03507415000144") in acoes
     # confere na grade pelo CNPJ formatado, como o PJe mostra ("ESTADO DE MATO GROSSO - CNPJ: 03.507.415/0001-44")
     assert acoes[-1] == ("vincular", "input[id$=':btnInserirOrgPub']", "gridPartesPoloPassivoList", "03.507.415/0001-44")
+
+
+def rodar_assinatura(depois_do_clique):
+    """assinar() com o PJe trocado: depois do clique, a página fica como `depois_do_clique` diz
+    ('sumiu': o botão some; 'sem PJeOffice': o PJe mostra a janela do PJeOffice indisponível)."""
+    clicou = []
+    botao, janela = mock.Mock(), mock.Mock()
+    botao.is_visible.return_value = janela.is_visible.return_value = True
+    def achar(seletor):
+        if not clicou:
+            return botao if seletor == "#btn-assinador" else None
+        if depois_do_clique == "sem PJeOffice":
+            return janela if seletor == robo.PJEOFFICE_FORA else botao
+        return None
+    d = mock.Mock(query_selector=achar)
+    with mock.patch.multiple(robo, assinar_liberado=lambda d: True, clicar=lambda d, s: clicou.append(s),
+                             valor=lambda e: "Assinar documento(s)", aguardar=lambda d: None,
+                             guardar_tela=lambda *a: None, log=lambda *a: None), \
+         mock.patch.object(robo.time, "sleep", lambda s: None):
+        try:
+            robo.assinar(d, cliente="Fulana")
+            return clicou, None
+        except robo.Problema as e:
+            return clicou, e
+
+
+def test_assinar_clica_e_espera_o_pjeoffice():
+    clicou, problema = rodar_assinatura("sumiu")
+    assert clicou == ["#btn-assinador"] and problema is None
+    clicou, problema = rodar_assinatura("sem PJeOffice")
+    assert clicou == ["#btn-assinador"] and "PJeOffice não está aberto" in str(problema)
+
+
+def test_assinatura_so_entra_nas_etapas_quando_ligada():
+    with mock.patch.object(robo, "ASSINAR", False):
+        assert robo.etapas_do_cadastro() == robo.ETAPAS
+    with mock.patch.object(robo, "ASSINAR", True):
+        assert robo.etapas_do_cadastro() == robo.ETAPAS + [robo.ETAPA_ASSINATURA]
 
 
 def test_parte_ministerio_publico():
@@ -897,8 +935,9 @@ def test_fechar_navegador():
 
 
 def test_chrome_do_servidor_sem_janela():
-    chamado = {}
-    contexto = SimpleNamespace(set_default_timeout=lambda t: None, pages=[SimpleNamespace(on=lambda *a: None)])
+    chamado, liberados = {}, []
+    contexto = SimpleNamespace(set_default_timeout=lambda t: None, pages=[SimpleNamespace(on=lambda *a: None)],
+                               grant_permissions=lambda p, origin: liberados.append((p, origin)))
 
     def abrir(perfil, **kw):
         chamado.update(kw)
@@ -910,6 +949,8 @@ def test_chrome_do_servidor_sem_janela():
     assert "no_viewport" not in chamado and "--start-maximized" not in chamado["args"]
     # sem isso o PJe responde em inglês e o robô não reconhece "Código inválido" (tentaria de novo e bloquearia a conta)
     assert chamado["locale"] == "pt-BR" and chamado["timezone_id"] == "America/Cuiaba"
+    # o PJe chama o PJeOffice sem o Chrome perguntar a cada assinatura; só os endereços do PJe
+    assert liberados == [(["local-network-access"], o) for o in robo.ORIGENS_PJEOFFICE]
 
 
 def test_lixeira_e_concluido_fora_da_lista():

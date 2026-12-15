@@ -12,7 +12,7 @@ import novo_processo as robo
 
 robo.ARQUIVO_HISTORICO = os.path.join(tempfile.mkdtemp(), "historico.jsonl")  # o relatório de verdade não recebe testes
 
-GLOBAIS = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+GLOBAIS = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
 
 
 def test_configuracao_e_correcao():
@@ -65,6 +65,12 @@ def test_configuracao_e_correcao():
             r = web.post("/api/escritorio", json={**corpo, "partes_conhecidas": estado, "cnpj_sempre": list(estado), "pje": {}})
             assert r.status_code == 200 and robo.CNPJ_SEMPRE == set(estado)
             assert web.get("/api/escritorio").get_json()["cnpj_sempre"] == list(estado)
+            assert web.post("/api/escritorio", json={**corpo, "assinar_no_fim": True, "pje": {}}).status_code == 200
+            assert robo.ASSINAR and web.get("/api/escritorio").get_json()["assinar_no_fim"] is True
+            assert [n for n, _ in robo.etapas_do_cadastro()][-1] == "Assinatura"
+            with mock.patch.object(robo, "SERVIDOR", True):  # no servidor não há certificado: nunca assina
+                robo.carregar_escritorio()  # o escritorio.json gravado acima tem assinar_no_fim: true
+                assert robo.ASSINAR is False and len(robo.etapas_do_cadastro()) == 6
 
             # o modelo do escritório ("Nome do Autor") é lido; falta o resto: o cliente aparece com problema
             lista = web.get("/api/clientes").get_json()["clientes"]
