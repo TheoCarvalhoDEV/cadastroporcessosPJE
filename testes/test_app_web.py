@@ -433,7 +433,7 @@ def test_leitor_ia_le_as_pastas_pendentes():
         f.write(b"%PDF-1.4 teste")
     chamadas = []
     web = app_web.app.test_client()
-    with mock.patch.object(robo, "SERVIDOR", True), mock.patch.object(robo, "DADOS", tmp), \
+    with mock.patch.object(robo, "SERVIDOR", True), mock.patch.object(robo, "IA", True), mock.patch.object(robo, "DADOS", tmp), \
          mock.patch.object(robo, "ler_com_ia", lambda c: chamadas.append(c) or {"autor_nome": "FULANA DE TAL"}):
         lidas = app_web.estado["ia_lidas"]
         app_web.ler_pendentes_ia()
@@ -450,7 +450,7 @@ def test_leitor_ia_le_as_pastas_pendentes():
 
     def falha(caminho):
         raise OSError("cota esgotada")
-    with mock.patch.object(robo, "SERVIDOR", True), mock.patch.object(robo, "DADOS", tmp), \
+    with mock.patch.object(robo, "SERVIDOR", True), mock.patch.object(robo, "IA", True), mock.patch.object(robo, "DADOS", tmp), \
          mock.patch.object(robo, "ler_com_ia", falha):
         app_web.ler_pendentes_ia()
         assert robo.estado_ia(pasta) == "erro"  # o cadastro segue com as regras
@@ -463,9 +463,9 @@ def test_leitor_ia_le_as_pastas_pendentes():
         assert web.post("/api/clientes/Fulana/ler-de-novo").status_code == 200  # "Ler de novo agora" na página
         assert robo.estado_ia(pasta) == "pendente" and app_web.acordar_ia.is_set()  # o leitor acorda e lê já
         assert web.post("/api/clientes/Outra/ler-de-novo").status_code == 404
-    with mock.patch.object(robo, "SERVIDOR", False), mock.patch.object(robo, "DADOS", tmp), \
+    with mock.patch.object(robo, "IA", False), mock.patch.object(robo, "DADOS", tmp), \
          mock.patch.object(robo, "ler_com_ia", lambda c: 1 / 0):
-        app_web.ler_pendentes_ia()  # modo local: não lê
+        app_web.ler_pendentes_ia()  # sem ROBO_PROJETO (IA desligada): não lê
 
 
 if __name__ == "__main__":

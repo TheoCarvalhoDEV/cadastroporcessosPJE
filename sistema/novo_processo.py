@@ -13,6 +13,8 @@ import json
 import time
 import base64
 import functools
+import shutil
+import subprocess
 from urllib.parse import urljoin
 import urllib.request
 import unicodedata
@@ -28,7 +30,8 @@ PASTA = os.path.dirname(SISTEMA)                       # a pasta do robô; as pa
 SERVIDOR = os.environ.get("ROBO_SERVIDOR") == "1"
 DADOS = os.environ.get("ROBO_DADOS") or os.path.join(PASTA, "dados_do_escritorio")  # login, configuração, Chrome, fotos
 ARQUIVO_CONFIG = os.path.join(DADOS, "config.json")    # login do PJe no modo local
-PROJETO = os.environ.get("ROBO_PROJETO", "")  # o projeto do Google Cloud (só no servidor)
+PROJETO = os.environ.get("ROBO_PROJETO", "")  # o projeto do Google Cloud (no servidor; no modo local, o Abrir cadastro.bat)
+IA = bool(PROJETO)  # leitura da petição pela IA: no servidor e no modo local (com o gcloud deste computador logado)
 # login do PJe no servidor: um segredo por escritório no Secret Manager (nunca no disco nem nos snapshots)
 SEGREDO = f"projects/{PROJETO}/secrets/pje-login-{os.environ.get('ROBO_ESCRITORIO', '')}"
 # leitura da petição pela IA (Gemini no Vertex AI, endereço global: o Gemini não responde em São Paulo); só no servidor
@@ -248,8 +251,19 @@ INSTRUCAO_IA = ("Você lê petições iniciais brasileiras e extrai os dados par
 LIMITE_PDF_IA = 15 * 1024 * 1024  # maior que isso vai o texto extraído (o Gemini limita o tamanho do pedido)
 
 
+_token_local = {"valor": None, "quando": 0}
+
+
 def token_do_google():
-    """Token da conta de serviço da máquina do Google (None fora dela: no modo local não há leitura por IA)."""
+    """Token da conta de serviço da máquina do Google. No modo local, o do login do gcloud deste computador, pedido
+    de novo a cada 5 min (o gcloud pode devolver um perto de vencer). None sem nenhum dos dois."""
+    if not SERVIDOR:
+        if time.time() - _token_local["quando"] > 300:
+            gcloud = shutil.which("gcloud")
+            r = subprocess.run([gcloud, "auth", "print-access-token"], capture_output=True, text=True, timeout=60) \
+                if gcloud else None
+            _token_local.update(valor=r.stdout.strip() if r and r.returncode == 0 else None, quando=time.time())
+        return _token_local["valor"]
     try:
         pedido = urllib.request.Request("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/"
                                         "default/token", headers={"Metadata-Flavor": "Google"})
@@ -264,7 +278,7 @@ def ler_com_ia(caminho_pdf):
     Erro de rede ou do Google sobe (o leitor anota e tenta de novo mais tarde)."""
     token = token_do_google()
     if not (token and PROJETO):
-        sys.exit("A leitura por IA só funciona no servidor do Autus (conta do Google da máquina).")
+        sys.exit("Sem acesso à IA do Google: neste computador, o gcloud precisa estar logado (gcloud auth login).")
     if os.path.getsize(caminho_pdf) <= LIMITE_PDF_IA:
         with open(caminho_pdf, "rb") as f:
             parte = {"inlineData": {"mimeType": "application/pdf", "data": base64.b64encode(f.read()).decode()}}

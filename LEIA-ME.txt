@@ -5,7 +5,7 @@ Os clientes usam: https://autus.web.app (o robô roda na nuvem, ver NO SERVIDOR)
 
 PARA USAR
   Abrir cadastro.bat        -> ABRA ESTE (dois cliques). Liga o programa e abre a tela no navegador
-                               (http://127.0.0.1:8765). Deixe a janela preta aberta enquanto usar.
+                               (http://127.0.0.1:8766). Deixe a janela preta aberta enquanto usar.
 
 PASTAS
   sistema\                  -> o programa. Vai igual para todo escritório.

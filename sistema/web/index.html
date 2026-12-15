@@ -909,7 +909,7 @@ if (location.protocol === "file:") {
   document.body.replaceChildren(h("div", { class: "card card-p col centro", style: "max-width:560px;margin:10vh auto" },
     h("h1", { class: "h2" }, "Abra pelo Abrir cadastro.bat"),
     h("p", {}, "Esta página só funciona com o programa ligado. Na pasta do robô, dê dois cliques em \"Abrir cadastro.bat\": ele liga o programa e abre esta tela no navegador."),
-    h("p", { class: "mt-8" }, "Se o programa já estiver ligado, entre em ", h("a", { href: "http://127.0.0.1:8765/" }, "http://127.0.0.1:8765"), ".")));
+    h("p", { class: "mt-8" }, "Se o programa já estiver ligado, entre em ", h("a", { href: "http://127.0.0.1:8766/" }, "http://127.0.0.1:8766"), ".")));
   throw new Error("Página aberta como arquivo: use o Abrir cadastro.bat.");
 }
 // ---------- servidor: endereço e sessão ----------
@@ -1826,7 +1826,7 @@ function cartaoFalhou(ia) {
     h("div", { class: "row falhou-h" }, ic("alert", "t-err"), h("span", { class: "h3 grow" }, "A IA não conseguiu ler esta petição")),
     h("div", { class: "col card-p g-8" },
       h("p", {}, motivoDaFalha(ia.erro)),
-      cfg.servidor ? h("div", {}, deNovo) : null,
+      cfg.ia ? h("div", {}, deNovo) : null,
       ia.erro && motivoDaFalha(ia.erro) !== ia.erro.replace(/\.?$/, ".") ? h("p", { class: "t-xs t-3 mono" }, "Detalhe: " + ia.erro) : null,
       h("p", { class: "t-sm t-2" }, "A ficha foi preenchida pelas regras de texto: confira os campos abaixo. A IA tenta ler de novo sozinha em 30 minutos. Se a petição for uma foto ou um escaneamento sem texto, salve de novo a partir do Word (Arquivo › Salvar como › PDF) e envie a pasta outra vez.")));
 }

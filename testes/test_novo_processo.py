@@ -35,6 +35,16 @@ def pasta_de_cliente(campos):
     return pasta
 
 
+def test_token_da_ia_no_modo_local():
+    """Modo local: o token da IA vem do gcloud deste computador e fica guardado por 5 min (um pedido só)."""
+    robo._token_local.update(valor=None, quando=0)
+    with mock.patch.object(robo, "SERVIDOR", False), mock.patch("shutil.which", return_value="gcloud"), \
+            mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout="abc\n")) as rodar:
+        assert robo.token_do_google() == "abc" and robo.token_do_google() == "abc"
+    assert rodar.call_count == 1
+    robo._token_local.update(valor=None, quando=0)
+
+
 def test_erro_no_valor():
     assert robo.erro_no_valor("cpf", "111.444.777-35") == ""
     assert robo.erro_no_valor("cpf", "111.444.777-3")

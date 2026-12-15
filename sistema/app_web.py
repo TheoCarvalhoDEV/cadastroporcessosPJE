@@ -1,5 +1,5 @@
 """Interface web do robô de cadastro no PJe (substitui a janela interface_cadastro.py).
-Abre no navegador em http://127.0.0.1:8765 e só aceita conexões deste computador (a senha do PJe fica aqui).
+Abre no navegador em http://127.0.0.1:8766 e só aceita conexões deste computador (a senha do PJe fica aqui).
 Cada escritório se configura na aba Escritório: grava escritorio.json (regras, modelo, anexos, identidade)
 e config.json (login do PJe). As opções do PJe vêm do mapa_pje.json (aba Opções do PJe > Ler do PJe).
 Uso: python app_web.py
@@ -22,7 +22,7 @@ from flask import Flask, jsonify, request, send_file, send_from_directory, abort
 import novo_processo as robo
 import mapear_pje
 
-PORTA = int(os.environ.get("ROBO_PORTA", 8765))  # no servidor, cada escritório tem a sua (servidor/robo@.service)
+PORTA = int(os.environ.get("ROBO_PORTA", 8766))  # 8765 é do robô de holerites neste PC; no servidor, cada escritório tem a sua (servidor/robo@.service)
 os.makedirs(robo.DADOS, exist_ok=True)  # cópia nova (GitHub) vem sem dados_do_escritorio
 PAGINA = os.path.join(robo.SISTEMA, "web", "index.html")
 COR_PADRAO = "#5A33F0"  # o roxo do logo (marca/)
@@ -140,7 +140,7 @@ TENTAR_DE_NOVO_IA = 30 * 60  # segundos depois de uma falha (cota, rede, PDF ile
 
 def ler_pendentes_ia():
     """Lê com a IA as petições das pastas que ainda não têm leitura válida (uma de cada vez)."""
-    if not robo.SERVIDOR:
+    if not robo.IA:
         return
     for pasta in robo.pastas_de_clientes(raiz()):
         nome = os.path.basename(pasta)
@@ -185,7 +185,7 @@ def leitor_ia():
         acordar_ia.clear()
 
 
-if robo.SERVIDOR:
+if robo.IA:
     threading.Thread(target=leitor_ia, daemon=True).start()
 
 
@@ -343,7 +343,7 @@ def ver_estado():
 @app.get("/api/escritorio")
 def ver_escritorio():
     pje = robo.ler_config()
-    return jsonify(servidor=robo.SERVIDOR,
+    return jsonify(servidor=robo.SERVIDOR, ia=robo.IA,
         nome=escritorio.get("nome", ""), cor=escritorio.get("cor", COR_PADRAO), logo=escritorio.get("logo", ""), pasta_clientes=raiz(),
         assistente_feito=bool(escritorio.get("assistente_feito")),  # o primeiro acesso (assistente da página) terminou
         pausa_segundos=robo.PAUSA_SEGUNDOS, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
@@ -439,7 +439,7 @@ def clientes():
     lista = []
     for pasta in robo.pastas_de_clientes(raiz()):
         item = {"nome": os.path.basename(pasta), "situacao": "pronto", "problema": "", "anexos": None,
-                "ia": robo.estado_ia(pasta) if robo.SERVIDOR else None}
+                "ia": robo.estado_ia(pasta) if robo.IA else None}
         try:  # para a lista: "Ação de Cobrança · 3 anexos"
             item["anexos"] = len(robo.arquivos_da_pasta(pasta)[2])
         except SystemExit:
@@ -505,8 +505,8 @@ def texto_da_peticao(nome):
 
 
 def leitura_para_a_ficha(pasta):
-    """Servidor: o que a IA fez nesta petição (estado, campos que preencheu, tempo ou motivo da falha)."""
-    if not robo.SERVIDOR:
+    """O que a IA fez nesta petição (estado, campos que preencheu, tempo ou motivo da falha)."""
+    if not robo.IA:
         return None
     inicial = robo.arquivos_da_pasta(pasta)[1]
     registro = robo.leitura_ia(inicial) or {}
@@ -625,8 +625,8 @@ def enviar_pastas():
 @app.post("/api/clientes/<path:nome>/ler-de-novo")
 def ler_de_novo(nome):
     """A leitura pela IA falhou: tenta agora, sem esperar os 30 minutos (apaga a falha anotada e acorda o leitor)."""
-    if not robo.SERVIDOR:
-        abort(403, "A leitura pela IA só funciona no servidor do Autus.")
+    if not robo.IA:
+        abort(403, "A leitura pela IA está desligada (falta ROBO_PROJETO).")
     try:
         os.remove(os.path.join(pasta_do_cliente(nome), robo.ARQUIVO_LEITURA_IA))
     except FileNotFoundError:
