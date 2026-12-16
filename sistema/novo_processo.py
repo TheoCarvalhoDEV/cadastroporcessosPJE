@@ -577,6 +577,22 @@ def comparavel(campo, valor):
     return " ".join(sem_acento.upper().split())
 
 
+PARTICULAS = {"DA", "DE", "DO", "DAS", "DOS", "E"}
+
+
+def mesma_pessoa(nome_a, nome_b):
+    """Mesmo nome com sobrenome a mais ou a menos (casamento, nome antigo): mesmo primeiro nome e o mais curto
+    inteiro, na ordem, dentro do mais longo. 'da/de/dos' não contam. Só serve depois que o CPF já bateu."""
+    if comparavel("nome completo", nome_a) == comparavel("nome completo", nome_b):
+        return True
+    a, b = ([p for p in comparavel("", n).split() if p not in PARTICULAS] for n in (nome_a, nome_b))
+    curto, longo = sorted((a, b), key=len)
+    if len(curto) < 2 or curto[0] != longo[0]:
+        return False
+    resto = iter(longo)
+    return all(p in resto for p in curto)  # cada nome do curto aparece no longo, na mesma ordem
+
+
 def identificar_pessoa(nome, documento):
     """Tipo de pessoa pelo nome e pelo CPF/CNPJ. '' quando não dá para saber (fica pendente para escolher na tela)."""
     nome_simples = comparavel("nome", nome or "")
@@ -1438,8 +1454,11 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     digitar(d, "input[id$=':preCadastroPessoaFisica_nrCPF']", cpf)
     clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
     nome_receita = valor(visivel(d, "input[id$=':dsNomeCivil']"))
-    if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):  # sem acento e sem espaços
+    if not mesma_pessoa(nome_receita, nome):
         raise Problema(f"O CPF {cpf} é de '{nome_receita}', mas o documento diz '{nome}'. Parei sem vincular.")
+    if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):  # sobrenome a mais ou a menos
+        avisos.append(f"Nome na Receita '{nome_receita.strip()}' e no documento '{nome}' (sobrenome a mais ou a "
+                      "menos): vinculado pelo CPF com o nome da Receita, confira.")
     nome = nome_receita.strip()  # daqui em diante, o nome como a Receita escreve
     clicar(d, "input[id$=':btnConfirmarCadastro']")
     # 2º passo: o tipo aparece preenchido, mas o servidor só registra com um 'change'. Isso zera a Raça/Cor,

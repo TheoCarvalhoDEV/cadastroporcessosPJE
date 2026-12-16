@@ -169,6 +169,18 @@ def test_cnpj_do_reu_vem_da_peca_e_o_conhecido_so_quando_ela_nao_traz():
             assert d["cnpj"] is None and "usar sempre" in motivos["cnpj"]
 
 
+def test_mesma_pessoa_com_sobrenome_a_mais_ou_a_menos():
+    # o caso de 16/12/2026: a Receita sem o sobrenome do casamento que a petição ainda usa
+    assert robo.mesma_pessoa("VANDERLEIA GONCALVES SANTANA", "VANDERLEIA GONÇALVES SANTANA FURLANI")
+    assert robo.mesma_pessoa("MARIA DA SILVA SOUZA", "Maria Silva")  # 'da' não conta; ao contrário também vale
+    assert robo.mesma_pessoa("ANA PAULA COSTA", "ANA PAULA DE OLIVEIRA COSTA")  # sobrenome no meio
+    assert robo.mesma_pessoa("WESLEY SOUZA", "WESL EY SOUZA")  # o PDF quebrou o nome: igual sem espaços
+    assert not robo.mesma_pessoa("VANDERLEIA SANTANA", "VALDIRENE SANTANA")  # outro primeiro nome
+    assert not robo.mesma_pessoa("MARIA SOUZA", "MARIA SILVA")  # outro sobrenome
+    assert not robo.mesma_pessoa("MARIA", "MARIA SILVA")  # só o primeiro nome não basta
+    assert not robo.mesma_pessoa("ANA COSTA PAULA", "ANA PAULA COSTA")  # fora de ordem
+
+
 def test_regras_tiram_da_inicial_o_que_o_docx_dava():
     d = robo.identificar(TEXTO_INICIAL, "Fulana de Tal Souza [Ação Execução].pdf")[0]
     assert d["jurisdição"] == "CUIABÁ CÍVEL"
