@@ -38,13 +38,15 @@ SEGREDO = f"projects/{PROJETO}/secrets/pje-login-{os.environ.get('ROBO_ESCRITORI
 MODELO_IA = "gemini-3.8-flash"
 ARQUIVO_LEITURA_IA = "leitura_ia.json"  # na pasta do cliente: a leitura da IA, valendo enquanto o PDF não mudar
 URL_LOGIN = "https://pje.tjmt.jus.br/pje/login.seam"
+ORIGENS_PJEOFFICE = ("https://pje.tjmt.jus.br", "https://sso.cloud.pje.jus.br")  # páginas do PJe que chamam o PJeOffice
 # Mesmo link do menu "Processo > Novo processo"
 URL_NOVO_PROCESSO = "https://pje.tjmt.jus.br/pje/Processo/cadastrar.seam?newInstance=true"
 # Reabre um rascunho que existe (se foi excluído, o PJe responde "Erro inesperado")
 URL_RASCUNHO = "https://pje.tjmt.jus.br/pje/Processo/update.seam?idProcesso={}"
 
-# O documento não traz o CNPJ do executado; estes são os que o PJe tem cadastrados
+# CNPJ do réu quando a peça não traz nenhum (o da peça vale mais); são os que o PJe tem cadastrados
 CNPJ_CONHECIDO = {"ESTADO DE MATO GROSSO": "03507415000144"}
+CNPJ_SEMPRE = set()  # réus conhecidos marcados em Ajustes para usar o CNPJ cadastrado mesmo que a peça traga outro
 
 # Como o robô identifica o processo pela inicial (sem .docx): jurisdição, competência e classe saem do endereçamento
 # e da ação, escolhidas entre as opções reais do PJe (mapa_pje.json); ver identificar(). Assunto e matéria a inicial
@@ -82,6 +84,7 @@ ARQUIVO_CORRECOES = "correcoes.json"  # correções feitas na interface, dentro 
 # Pausa (segundos) depois de cada ação, para acompanhar na tela etapa por etapa.
 # O elemento que o robô vai mexer fica contornado de vermelho. 0 = velocidade normal.
 PAUSA_SEGUNDOS = 3
+ASSINAR = False  # Ajustes: assinar os documentos no fim. Só no modo local: o PJeOffice e o certificado A1 estão neste PC
 
 TENTATIVAS_AUTOMATICAS = 2  # por etapa, antes de pausar e pedir ajuda
 ESPERA_PJE_FORA = 30        # segundos, quando o PJe responde com erro ou não carrega
@@ -102,7 +105,7 @@ ARQUIVO_HISTORICO = os.path.join(DADOS, "historico.jsonl")  # um acontecimento p
 def carregar_escritorio():
     """Personalização do escritório (escritorio.json, gravado pela interface web) por cima dos padrões acima.
     Sem o arquivo, valem os padrões. Devolve o que foi lido ({} sem arquivo)."""
-    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
+    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, CNPJ_SEMPRE, ASSINAR, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
     if not os.path.exists(ARQUIVO_ESCRITORIO):
         return {}
     with open(ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
@@ -114,8 +117,10 @@ def carregar_escritorio():
                       for a in e["acoes"] if a.get("frases")]
     PADRAO = {k: v for k, v in e.get("padrao", PADRAO).items() if v}
     CNPJ_CONHECIDO = {k.upper().strip(): re.sub(r"\D", "", v) for k, v in e.get("partes_conhecidas", CNPJ_CONHECIDO).items()}
+    CNPJ_SEMPRE = {k.upper().strip() for k in e.get("cnpj_sempre", [])} & set(CNPJ_CONHECIDO)
     RACA_PADRAO = e.get("raca_padrao") or RACA_PADRAO
     PAUSA_SEGUNDOS = e.get("pausa_segundos", PAUSA_SEGUNDOS)
+    ASSINAR = bool(e.get("assinar_no_fim")) and not SERVIDOR
     PREFIXO_ANEXO = e.get("prefixo_anexo", PREFIXO_ANEXO)
     TIPOS_ANEXO = (e.get("anexo_primeiro") or TIPOS_ANEXO[0], e.get("anexo_demais") or TIPOS_ANEXO[1])
     ROTULOS_DOCX = {k.lower().strip(): v for k, v in e.get("rotulos_docx", ROTULOS_DOCX).items() if k.strip()}
@@ -133,6 +138,17 @@ carregar_escritorio()
 
 class Problema(Exception):
     """O que o robô não resolve sozinho (dado errado, PJe recusou...): pausa e pergunta o que fazer."""
+
+
+class ConfirmarNome(Problema):
+    """CPF bateu e o nome tem um nome a mais ou a menos (casamento, nome antigo): a pausa pergunta se é a mesma
+    pessoa. `cpf` (só dígitos) entra em NOMES_CONFIRMADOS quando respondem que sim."""
+    def __init__(self, mensagem, cpf):
+        super().__init__(mensagem)
+        self.cpf = cpf
+
+
+NOMES_CONFIRMADOS = set()  # CPFs confirmados na pausa ("Sim, é a mesma pessoa") enquanto o robô está aberto
 
 
 class Pulado(SystemExit):
@@ -194,7 +210,9 @@ def ler_docx(caminho):
     return dados
 
 
-@functools.lru_cache(maxsize=32)
+# ponytail: cabe a inicial de todos os clientes da lista (com 32 e 53 clientes, toda atualização relia todos os PDFs);
+# ~50 KB de texto cada. Com milhares de clientes, guardar em disco por data de modificação
+@functools.lru_cache(maxsize=1024)
 def _texto_do_pdf(caminho, modificado):
     return " ".join(" ".join((p.extract_text() or "") for p in PyPDF2.PdfReader(caminho).pages).split())
 
@@ -346,7 +364,9 @@ def dados_da_ia(caminho_pdf):
     if texto("reu_nome"):
         dados["entidade"] = texto("reu_nome")
     conhecido = CNPJ_CONHECIDO.get(texto("reu_nome").upper(), "")
-    doc = re.sub(r"\D", "", conhecido or texto("reu_cpf_cnpj"))  # o réu conhecido do escritório vale mais
+    # o CNPJ da peça vale mais; sem ele (ou com o réu marcado "sempre" em Ajustes), o do réu conhecido
+    doc = "" if texto("reu_nome").upper() in CNPJ_SEMPRE else re.sub(r"\D", "", texto("reu_cpf_cnpj"))
+    doc = doc if cpf_valido(doc) or cnpj_valido(doc) else re.sub(r"\D", "", conhecido)
     if cpf_valido(doc) or cnpj_valido(doc):
         dados["cnpj"] = formatar_documento(doc)
     for chave, campo in (("autor_tipo_pessoa", "pessoa ativo"), ("reu_tipo_pessoa", "pessoa passivo")):
@@ -463,12 +483,14 @@ def identificar(texto, nome_arquivo):
     if entidade:
         motivos["entidade"] = f'"em desfavor de {entidade}"'
     cnpj = None
-    if entidade and entidade.upper() in CNPJ_CONHECIDO:
-        motivos["cnpj"] = f"réu conhecido: o robô usa o CNPJ cadastrado no PJe ({formatar_documento(CNPJ_CONHECIDO[entidade.upper()])})"
-    elif entidade:
+    sempre = bool(entidade) and entidade.upper() in CNPJ_SEMPRE  # Ajustes: usar o cadastrado mesmo com outro na peça
+    if entidade and not sempre:  # o CNPJ da peça vale mais: o mesmo réu aparece com filiais diferentes (Estado: /0007-30, /0002-25)
         resto = depois[reu.end():][:600]
         cnpj = (achar(r"\[CNPJ\s*\]\s*sob o n\S*\s*(\d[\d./\s-]{16,20}\d)", onde=resto)
                 or primeiro_documento(resto, 14) or primeiro_documento(resto, 11))
+    if not cnpj and entidade and entidade.upper() in CNPJ_CONHECIDO:  # a peça não traz (ou "sempre"): o do réu conhecido
+        motivos["cnpj"] = (f"réu conhecido{', marcado para usar sempre' if sempre else ''}: o robô usa o CNPJ cadastrado "
+                           f"no PJe ({formatar_documento(CNPJ_CONHECIDO[entidade.upper()])})")
     reu_publico = identificar_pessoa(entidade, cnpj) == "ÓRGÃO PÚBLICO" if entidade else False
 
     # jurisdição -> competência -> classe, entre as opções do PJe; o que não der para identificar, o padrão do escritório
@@ -564,6 +586,22 @@ def comparavel(campo, valor):
     if campo in ("nome completo", "entidade"):  # o PDF quebra nomes com espaço ("WESL EY"): compara sem espaços
         return "".join(sem_acento.upper().split())
     return " ".join(sem_acento.upper().split())
+
+
+PARTICULAS = {"DA", "DE", "DO", "DAS", "DOS", "E"}
+
+
+def mesma_pessoa(nome_a, nome_b):
+    """Mesmo nome com sobrenome a mais ou a menos (casamento, nome antigo): mesmo primeiro nome e o mais curto
+    inteiro, na ordem, dentro do mais longo. 'da/de/dos' não contam. Só serve depois que o CPF já bateu."""
+    if comparavel("nome completo", nome_a) == comparavel("nome completo", nome_b):
+        return True
+    a, b = ([p for p in comparavel("", n).split() if p not in PARTICULAS] for n in (nome_a, nome_b))
+    curto, longo = sorted((a, b), key=len)
+    if len(curto) < 2 or curto[0] != longo[0]:
+        return False
+    resto = iter(longo)
+    return all(p in resto for p in curto)  # cada nome do curto aparece no longo, na mesma ordem
 
 
 def identificar_pessoa(nome, documento):
@@ -773,6 +811,10 @@ def abrir_navegador():
             sys.exit("O robô usa o Google Chrome deste computador e não o encontrou. Instale o Chrome e tente de novo.")
         raise
     contexto.set_default_timeout(30000)
+    # o PJe fala com o PJeOffice deste computador (localhost:8800); sem isto o Chrome pergunta "acessar outros apps e
+    # serviços neste dispositivo" a cada assinatura. Só os endereços do PJe (login e TJMT); os outros sites continuam perguntando
+    for origem in ORIGENS_PJEOFFICE:
+        contexto.grant_permissions(["local-network-access"], origin=origem)
     pagina = contexto.pages[0] if contexto.pages else contexto.new_page()
 
     def alerta(dialogo):
@@ -1133,9 +1175,10 @@ parar = False  # a interface liga quando clicam em Parar; o robô para na próxi
 navegador_atual = None  # a página do Chrome do robô; navegador() abre outro se a janela for fechada
 
 
-def pedir_ajuda(etapa, nome_etapa, problema, foto):
+def pedir_ajuda(etapa, nome_etapa, problema, foto, confirmar=""):
     """Chamada quando o robô não consegue seguir. A interface troca por uma função que mostra o painel de
-    pausa e devolve 'repetir', 'continuar' ou 'pular'. Na linha de comando, para no primeiro problema."""
+    pausa e devolve 'repetir', 'continuar' ou 'pular' (com `confirmar`, um CPF: também 'mesma pessoa').
+    Na linha de comando, para no primeiro problema."""
     return "pular"
 
 
@@ -1422,21 +1465,49 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     escritório), e vincula."""
     digitar(d, "input[id$=':preCadastroPessoaFisica_nrCPF']", cpf)
     clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
-    nome_receita = valor(visivel(d, "input[id$=':dsNomeCivil']"))
-    if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):  # sem acento e sem espaços
-        raise Problema(f"O CPF {cpf} é de '{nome_receita}', mas o documento diz '{nome}'. Parei sem vincular.")
+    passo, nome_receita = esperar_ate(lambda: resultado_do_cpf(d))
+    if not passo:
+        raise Problema(f"O PJe não trouxe o CPF {cpf}: {nome_receita}" + (
+            " Login por senha não busca CPF novo na Receita: cadastre a parte à mão no Chrome do robô (ou entre "
+            "no PJe com o certificado) e clique em Continuar." if "certificado digital" in nome_receita else ""))
+    if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):
+        if not mesma_pessoa(nome_receita, nome):
+            raise Problema(f"O CPF {cpf} é de '{nome_receita}', mas o documento diz '{nome}'. Parei sem vincular.")
+        digitos = re.sub(r"\D", "", cpf)
+        if digitos not in NOMES_CONFIRMADOS:  # um nome a mais ou a menos: quem decide é a pessoa
+            raise ConfirmarNome(f"O CPF {cpf} é de '{nome_receita}' e o documento diz '{nome}': um nome a mais ou a "
+                                "menos. São a mesma pessoa?", digitos)
+        avisos.append(f"Nome na Receita '{nome_receita.strip()}' e no documento '{nome}': você confirmou que é a "
+                      "mesma pessoa; vinculado com o nome da Receita.")
     nome = nome_receita.strip()  # daqui em diante, o nome como a Receita escreve
-    clicar(d, "input[id$=':btnConfirmarCadastro']")
+    if passo == 1:  # pessoa já cadastrada no PJe: ele pula direto para o 2º passo
+        clicar(d, "input[id$=':btnConfirmarCadastro']")
     # 2º passo: o tipo aparece preenchido, mas o servidor só registra com um 'change'. Isso zera a Raça/Cor,
     # então tem que vir antes dela.
     lista(d, "select[id$=':tpParteAlteracao']").evaluate("e => e.dispatchEvent(new Event('change'))")
     aguardar(d)
     conferir_endereco(d, nome, endereco)
     clicar(d, "[id='formInserirParteProcesso:informacoesPessoaisRichTab_lbl']")
-    escolher(d, "select[id$=':raca']", raca or RACA_PADRAO)
-    avisos.append(f"Raça/Cor de {nome} marcada como '{raca or RACA_PADRAO}'"
-                  f"{'' if raca else ' (padrão do escritório)'}; profissão não preenchida.")
+    if d.query_selector("select[id$=':raca']"):
+        escolher(d, "select[id$=':raca']", raca or RACA_PADRAO)
+        avisos.append(f"Raça/Cor de {nome} marcada como '{raca or RACA_PADRAO}'"
+                      f"{'' if raca else ' (padrão do escritório)'}; profissão não preenchida.")
+    else:  # pessoa que o PJe já conhece: Raça/Cor aparece "ocultado", sem lista para escolher
+        avisos.append(f"Raça/Cor de {nome}: o PJe já tem (aparece 'ocultado'), o robô não mexeu; profissão não preenchida.")
     vincular(d, "input[id$=':btnInserirParteProcesso']", grid, formatar_documento(cpf))
+
+
+def resultado_do_cpf(d):
+    """O que o PJe mostrou depois de Pesquisar o CPF: (1, nome) no 1º passo (o campo do nome civil muda de id),
+    (2, nome) quando abre direto o 2º passo, (0, aviso) com mensagem de erro; nada ainda: None."""
+    for passo, seletor in ((1, "input[id$=':dsNomeCivil'], input[id$=':nomeCivil']"),
+                           (2, "input[id$=':nomeDecoration:nome']")):
+        campo = next((e for e in d.query_selector_all(seletor) if e.is_visible()), None)
+        if campo and valor(campo).strip():
+            return passo, valor(campo)
+    # a caixa de mensagem some sozinha em 4 s: lê o texto mesmo escondida (o PJe a redesenha a cada pesquisa)
+    aviso = " | ".join(t for t in (" ".join(e.text_content().split()) for e in d.query_selector_all(".rich-messages")) if t)
+    return (0, aviso) if aviso else None
 
 
 def enderecos_da_parte(d):
@@ -1581,6 +1652,45 @@ def documentos(d, inicial, anexos, refazendo=False):
     esperar_ate(lambda: assinar_liberado(d))
 
 
+ESPERA_ASSINATURA = 180  # s: o PJeOffice pode pedir a senha do certificado A1 na tela deste computador
+PJEOFFICE_FORA = "[id='mpPJeOfficeIndisponivelContainer']"  # janela do PJe "O aplicativo PJeOffice não está disponível!"
+
+
+def assinar(d, refazendo=False, cliente=""):
+    """Clica em 'Assinar documento(s)' (aba Incluir petições) e espera o PJeOffice deste computador assinar com o
+    certificado A1. NÃO protocola: protocolar continua com o advogado."""
+    if refazendo:  # rascunho reaberto: volta para a aba dos documentos
+        clicar(d, "[id='novoAnexo_lbl']")
+    try:
+        esperar_ate(lambda: assinar_liberado(d))
+    except TempoEsgotado:
+        raise Problema("O botão 'Assinar documento(s)' não está disponível. Se os documentos já estão assinados, "
+                       "clique em Continuar; senão, assine à mão no PJe e clique em Continuar.")
+    clicar(d, "#btn-assinador")
+
+    def situacao():
+        fora = d.query_selector(PJEOFFICE_FORA)
+        if fora and fora.is_visible():
+            return "sem PJeOffice"
+        if d.query_selector("text=Documento(s) assinado(s) com sucesso"):  # o que o PJe do TJMT mostra (15/12/2026)
+            return "assinado"
+        botao = d.query_selector("#btn-assinador")
+        return "assinado" if not botao or not botao.is_visible() or valor(botao) != "Assinar documento(s)" else None
+
+    # "assinado" = a mensagem de sucesso do PJe, ou o botão sumiu/mudou; e continua assim 3 s depois (o PJe não
+    # reclamou do PJeOffice). A foto em erros/ ("etapa assinatura") mostra como ficou.
+    try:
+        fim = esperar_ate(lambda: situacao() and (time.sleep(3) or situacao()), ESPERA_ASSINATURA, 1)
+    except TempoEsgotado:
+        raise Problema(f"O PJeOffice não terminou de assinar em {ESPERA_ASSINATURA // 60} minutos. Confira se ele "
+                       "pediu a senha do certificado; se já assinou, clique em Continuar.")
+    if fim == "sem PJeOffice":
+        raise Problema("O PJeOffice não está aberto neste computador. Abra o PJeOffice e clique em Repetir.")
+    aguardar(d)
+    guardar_tela(cliente, "assinatura")  # prova do que o PJe mostrou depois de assinar
+    log("Documentos assinados pelo PJeOffice.")
+
+
 def continuar_documentos(d, anexos, ja, total):
     """Retoma o envio de onde parou. Os documentos sobem na ordem (inicial, DOC 01, DOC 02...), então com `ja`
     no rascunho faltam os anexos a partir do DOC `ja`. Volta à aba Incluir petições e manda só esses."""
@@ -1713,6 +1823,12 @@ ETAPAS = [  # (nome, função(driver, cliente, refazendo))
     ("Características", lambda d, c, r: caracteristicas(d, c["dados"])),
     ("Petições e documentos", lambda d, c, r: documentos(d, c["inicial"], c["anexos"], r)),
 ]
+ETAPA_ASSINATURA = ("Assinatura", lambda d, c, r: assinar(d, r, os.path.basename(c["pasta"])))
+
+
+def etapas_do_cadastro():
+    """As 6 etapas e, se ligada em Ajustes (só no modo local), a assinatura no fim."""
+    return ETAPAS + [ETAPA_ASSINATURA] if ASSINAR else ETAPAS
 
 
 ARQUIVO_RASCUNHO = "rascunho.json"  # na pasta do cliente: o rascunho que o robô já criou no PJe
@@ -1774,13 +1890,15 @@ def cadastrar(cliente):
     id_rascunho = continuar_rascunho(cliente["pasta"])
     continuando = bool(id_rascunho)  # rascunho de antes: toda etapa confere o que já existe (documentos não sobem 2x)
     recarregar = False
-    for n, (nome, etapa) in enumerate(ETAPAS, 1):
-        log(f"== Etapa {n}/{len(ETAPAS)}: {nome} ==")
+    etapas = etapas_do_cadastro()
+    for n, (nome, etapa) in enumerate(etapas, 1):
+        log(f"== Etapa {n}/{len(etapas)}: {nome} ==")
         if n == 1 and id_rascunho:
             log("Etapa 1/6 já feita: o rascunho existe.")
             continue
         falhas = 0
         while True:
+            confirmar = ""  # CPF quando a pausa pergunta "São a mesma pessoa?"
             try:
                 if recarregar:
                     recuperar(id_rascunho)
@@ -1790,7 +1908,7 @@ def cadastrar(cliente):
                     anotar("sozinho", cliente=pasta_nome, etapa=nome, problema=problema, vezes=falhas)
                 break
             except Problema as e:
-                problema = str(e)
+                problema, confirmar = str(e), getattr(e, "cpf", "")
             except Exception as e:  # técnico: tempo esgotado, elemento sumiu, PJe fora, Chrome fechado...
                 id_rascunho = id_rascunho or id_do_rascunho(navegador_atual)
                 recarregar = True
@@ -1803,7 +1921,7 @@ def cadastrar(cliente):
                     continue
             log(f"  PAUSADO: {problema}")
             foto = guardar_tela(pasta_nome, n)
-            resposta = pedir_ajuda(n, nome, problema, foto)
+            resposta = pedir_ajuda(n, nome, problema, foto, confirmar=confirmar)
             anotar("pausa", cliente=pasta_nome, etapa=nome, problema=problema, foto=os.path.basename(foto or ""),
                    resposta="parar" if parar else resposta)
             recarregar = True
@@ -1812,6 +1930,8 @@ def cadastrar(cliente):
             if resposta == "continuar":
                 avisos.append(f"Etapa {n} ({nome}) feita à mão: confira.")
                 break
+            if resposta == "mesma pessoa" and confirmar:  # refaz a etapa: agora o nome passa
+                NOMES_CONFIRMADOS.add(confirmar)
             falhas = 0  # "repetir"
         if n == 1:
             id_rascunho = id_rascunho or id_do_rascunho(navegador_atual)
@@ -1819,11 +1939,14 @@ def cadastrar(cliente):
                 sys.exit("Não achei o número do rascunho (idProcesso) na página depois dos Dados iniciais.")
             log(f"Rascunho criado: {URL_RASCUNHO.format(id_rascunho)}")
             salvar_rascunho(cliente["pasta"], id_rascunho)
-        log(f"Etapa {n}/{len(ETAPAS)} concluída.")
+        log(f"Etapa {n}/{len(etapas)} concluída.")
 
-    avisos.append("Documentos enviados mas NÃO assinados: confira e clique em 'Assinar documento(s)' antes de protocolar.")
+    if ETAPA_ASSINATURA in etapas:
+        avisos.append("Documentos assinados com o certificado (PJeOffice): confira na aba Protocolar inicial antes de protocolar.")
+    else:
+        avisos.append("Documentos enviados mas NÃO assinados: confira e clique em 'Assinar documento(s)' antes de protocolar.")
     pendencias = list(dict.fromkeys(avisos))  # etapa refeita pode repetir aviso
-    log("Pronto. O processo NÃO foi assinado nem protocolado. Pendências:")
+    log(f"Pronto. O processo {'foi assinado mas NÃO foi' if ETAPA_ASSINATURA in etapas else 'NÃO foi assinado nem'} protocolado. Pendências:")
     for a in pendencias:
         log(f"  - {a}")
     return pendencias

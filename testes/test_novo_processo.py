@@ -158,6 +158,29 @@ TEXTO_INICIAL = ("EXCELENTÍSSIMO SENHOR DOUTOR JUIZ DE DIREITO DA VARA ESPECIAL
                  "R$ 8.333,31")
 
 
+def test_cnpj_do_reu_vem_da_peca_e_o_conhecido_so_quando_ela_nao_traz():
+    com_cnpj = TEXTO_INICIAL.replace("pessoa jurídica ...", "pessoa jurídica, inscrita no [CNPJ/MF] sob o nº 03.507.415/0007 -30,")
+    with mock.patch.dict(robo.CNPJ_CONHECIDO, {"ESTADO DE MATO GROSSO": "03507415000144"}, clear=True):
+        assert robo.identificar(com_cnpj, "X.pdf")[0]["cnpj"] == "03.507.415/0007-30"
+        d, motivos = robo.identificar(TEXTO_INICIAL, "X.pdf")
+        assert d["cnpj"] is None and "réu conhecido" in motivos["cnpj"]  # preparar() usa o cadastrado
+        with mock.patch.object(robo, "CNPJ_SEMPRE", {"ESTADO DE MATO GROSSO"}):  # Ajustes: "Sempre"
+            d, motivos = robo.identificar(com_cnpj, "X.pdf")
+            assert d["cnpj"] is None and "usar sempre" in motivos["cnpj"]
+
+
+def test_mesma_pessoa_com_sobrenome_a_mais_ou_a_menos():
+    # o caso de 16/12/2026: a Receita sem o sobrenome do casamento que a petição ainda usa
+    assert robo.mesma_pessoa("VANDERLEIA GONCALVES SANTANA", "VANDERLEIA GONÇALVES SANTANA FURLANI")
+    assert robo.mesma_pessoa("MARIA DA SILVA SOUZA", "Maria Silva")  # 'da' não conta; ao contrário também vale
+    assert robo.mesma_pessoa("ANA PAULA COSTA", "ANA PAULA DE OLIVEIRA COSTA")  # sobrenome no meio
+    assert robo.mesma_pessoa("WESLEY SOUZA", "WESL EY SOUZA")  # o PDF quebrou o nome: igual sem espaços
+    assert not robo.mesma_pessoa("VANDERLEIA SANTANA", "VALDIRENE SANTANA")  # outro primeiro nome
+    assert not robo.mesma_pessoa("MARIA SOUZA", "MARIA SILVA")  # outro sobrenome
+    assert not robo.mesma_pessoa("MARIA", "MARIA SILVA")  # só o primeiro nome não basta
+    assert not robo.mesma_pessoa("ANA COSTA PAULA", "ANA PAULA COSTA")  # fora de ordem
+
+
 def test_regras_tiram_da_inicial_o_que_o_docx_dava():
     d = robo.identificar(TEXTO_INICIAL, "Fulana de Tal Souza [Ação Execução].pdf")[0]
     assert d["jurisdição"] == "CUIABÁ CÍVEL"
@@ -243,7 +266,7 @@ def test_pasta_sem_docx_funciona_so_com_a_inicial():
 
 def test_personalizacao_do_escritorio():
     """escritorio.json (gravado pela interface web) troca dicionário, padrão, prefixo/tipo dos anexos e rótulos do .docx."""
-    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
     antes = {n: getattr(robo, n) for n in nomes}
     pasta = tempfile.mkdtemp()
     arquivo = os.path.join(pasta, "escritorio.json")
@@ -424,6 +447,44 @@ def test_parte_orgao_publico_pelo_cnpj():
     assert acoes[-1] == ("vincular", "input[id$=':btnInserirOrgPub']", "gridPartesPoloPassivoList", "03.507.415/0001-44")
 
 
+def rodar_assinatura(depois_do_clique):
+    """assinar() com o PJe trocado: depois do clique, a página fica como `depois_do_clique` diz
+    ('sumiu': o botão some; 'sem PJeOffice': o PJe mostra a janela do PJeOffice indisponível)."""
+    clicou = []
+    botao, janela = mock.Mock(), mock.Mock()
+    botao.is_visible.return_value = janela.is_visible.return_value = True
+    def achar(seletor):
+        if not clicou:
+            return botao if seletor == "#btn-assinador" else None
+        if depois_do_clique == "sem PJeOffice":
+            return janela if seletor == robo.PJEOFFICE_FORA else botao
+        return None
+    d = mock.Mock(query_selector=achar)
+    with mock.patch.multiple(robo, assinar_liberado=lambda d: True, clicar=lambda d, s: clicou.append(s),
+                             valor=lambda e: "Assinar documento(s)", aguardar=lambda d: None,
+                             guardar_tela=lambda *a: None, log=lambda *a: None), \
+         mock.patch.object(robo.time, "sleep", lambda s: None):
+        try:
+            robo.assinar(d, cliente="Fulana")
+            return clicou, None
+        except robo.Problema as e:
+            return clicou, e
+
+
+def test_assinar_clica_e_espera_o_pjeoffice():
+    clicou, problema = rodar_assinatura("sumiu")
+    assert clicou == ["#btn-assinador"] and problema is None
+    clicou, problema = rodar_assinatura("sem PJeOffice")
+    assert clicou == ["#btn-assinador"] and "PJeOffice não está aberto" in str(problema)
+
+
+def test_assinatura_so_entra_nas_etapas_quando_ligada():
+    with mock.patch.object(robo, "ASSINAR", False):
+        assert robo.etapas_do_cadastro() == robo.ETAPAS
+    with mock.patch.object(robo, "ASSINAR", True):
+        assert robo.etapas_do_cadastro() == robo.ETAPAS + [robo.ETAPA_ASSINATURA]
+
+
 def test_parte_ministerio_publico():
     acoes, problema = rodar_parte("MINISTÉRIO PÚBLICO", "MINISTÉRIO PÚBLICO DO ESTADO DE MATO GROSSO")
     assert problema is None and acoes[-1][:2] == ("vincular", "input[id$=':btnInserirOrgPub2']")
@@ -480,8 +541,8 @@ def rodar(etapas, respostas=()):
     """cadastrar() com etapas falsas. Devolve (pendências ou SystemExit, ids passados a recuperar, perguntas)."""
     chrome, recuperou, perguntas, respostas = ChromeFalso(), [], [], list(respostas)
 
-    def ajuda(n, nome, problema, foto):
-        perguntas.append((n, problema))
+    def ajuda(n, nome, problema, foto, confirmar=""):
+        perguntas.append((n, problema) + ((confirmar,) if confirmar else ()))
         return respostas.pop(0)
     with mock.patch.multiple(robo, ETAPAS=etapas, navegador=lambda: chrome, navegador_atual=chrome,
                              recuperar=recuperou.append, guardar_tela=lambda *a: "", pedir_ajuda=ajuda,
@@ -522,6 +583,120 @@ def test_problema_pausa_direto_e_repetir():
     assert perguntas == [(3, "sem endereço")]
     assert recuperou == ["123"] and chamadas == [False, True]
     assert isinstance(pend, list)
+
+
+def test_nome_a_mais_pergunta_e_segue_quando_confirmam():
+    chamadas, cpf = [], "88135373104"
+    pergunta = robo.ConfirmarNome("um nome a mais ou a menos. São a mesma pessoa?", cpf)
+
+    def passa_se_confirmado(d):
+        if cpf not in robo.NOMES_CONFIRMADOS:
+            raise pergunta
+    with mock.patch.object(robo, "NOMES_CONFIRMADOS", set()):
+        pend, _, perguntas = rodar(seis(e3=etapa(passa_se_confirmado, passa_se_confirmado, chamadas=chamadas)),
+                                   respostas=["mesma pessoa"])
+        assert perguntas == [(3, str(pergunta), cpf)]  # a pausa recebeu o CPF para perguntar
+        assert chamadas == [False, True] and isinstance(pend, list)  # refez a etapa e seguiu
+        assert robo.NOMES_CONFIRMADOS == {cpf}
+
+
+def test_pessoa_fisica_pergunta_so_quando_falta_ou_sobra_um_nome():
+    class Passou(Exception):
+        pass
+
+    def tentar(receita, documento, confirmados=()):
+        def clicar(d, seletor):
+            if "btnConfirmarCadastro" in seletor:
+                raise Passou()  # passou da conferência do nome
+        with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=clicar,
+                                 resultado_do_cpf=lambda d: (1, receita), NOMES_CONFIRMADOS=set(confirmados)):
+            try:
+                robo.pessoa_fisica(None, documento, "881.353.731-04", "grid")
+            except Exception as e:
+                return e
+    karla = ("KARLA SILVA OLIVEIRA", "KARLA SILVA OLIVEIRA SANDRINI")
+    assert isinstance(tentar(*karla), robo.ConfirmarNome) and tentar(*karla).cpf == "88135373104"
+    assert isinstance(tentar(*karla, confirmados={"88135373104"}), Passou)  # confirmado: segue
+    assert isinstance(tentar("KARLA SILVA OLIVEIRA", "KARLA SILVA OLIVEIRA"), Passou)  # igual: nem pergunta
+    outro = tentar("MARIA SOUZA", "KARLA SILVA")  # outra pessoa: para como antes, sem a pergunta
+    assert type(outro) is robo.Problema and "Parei sem vincular" in str(outro)
+
+
+class CampoFalso:
+    def __init__(self, texto, visivel=True):
+        self.texto, self.visivel = texto, visivel
+
+    def is_visible(self):
+        return self.visivel
+
+    def evaluate(self, js):
+        return self.texto
+
+    def text_content(self):
+        return self.texto
+
+
+class TelaDoCpf:
+    """Modal 'Associar parte' depois de Pesquisar o CPF: {seletor que o robô procura: [campos]}."""
+    def __init__(self, **campos):
+        self.campos = campos
+
+    def query_selector_all(self, seletor):
+        chave = ("nome1" if "nomeCivil" in seletor else "nome2" if "nomeDecoration" in seletor
+                 else "aviso" if seletor == ".rich-messages" else None)
+        return self.campos.get(chave, [])
+
+
+def test_resultado_do_cpf_reconhece_as_tres_telas_do_pje():
+    # 1º passo (dsNomeCivil ou nomeCivil, conforme a tela), 2º passo direto (pessoa já no PJe), aviso de erro
+    assert robo.resultado_do_cpf(TelaDoCpf(nome1=[CampoFalso("MARIA DA SILVA")])) == (1, "MARIA DA SILVA")
+    assert robo.resultado_do_cpf(TelaDoCpf(nome2=[CampoFalso("TATIANE ALCANTARA")])) == (2, "TATIANE ALCANTARA")
+    receita = "Não foi possível recuperar os dados ... Funcionalidade permitida apenas para usuários com certificado digital."
+    # o aviso some da tela em 4 s: vale mesmo escondido
+    assert robo.resultado_do_cpf(TelaDoCpf(aviso=[CampoFalso(""), CampoFalso(receita, False)])) == (0, receita)
+    # carregando: campo vazio, campo escondido, caixa de aviso vazia -> ainda não
+    assert robo.resultado_do_cpf(TelaDoCpf(nome1=[CampoFalso("")], nome2=[CampoFalso("X", False)],
+                                           aviso=[CampoFalso(" ")])) is None
+
+
+def test_pessoa_fisica_segue_quando_o_pje_pula_para_o_2o_passo_e_para_no_aviso():
+    class Passou(Exception):
+        pass
+    clicados = []
+
+    def tentar(resultado):
+        def lista(d, seletor):
+            raise Passou()  # chegou no 2º passo
+        with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=lambda d, s: clicados.append(s), lista=lista,
+                                 resultado_do_cpf=lambda d: resultado, NOMES_CONFIRMADOS=set()):
+            try:
+                robo.pessoa_fisica(None, "TATIANE ALCANTARA", "018.422.791-73", "grid")
+            except Exception as e:
+                return e
+    assert isinstance(tentar((2, "TATIANE ALCANTARA")), Passou)
+    assert not any("btnConfirmarCadastro" in s for s in clicados)  # no 2º passo não tem o Confirmar
+    erro = tentar((0, "... Funcionalidade permitida apenas para usuários com certificado digital."))
+    assert type(erro) is robo.Problema and "018.422.791-73" in str(erro) and "à mão" in str(erro)
+    outro = tentar((0, "CPF inválido."))
+    assert type(outro) is robo.Problema and "CPF inválido." in str(outro) and "à mão" not in str(outro)
+
+
+def test_raca_ocultada_pelo_pje_nao_trava_o_vinculo():
+    """Pessoa que o PJe já conhece: Raça/Cor vem 'ocultado', sem a lista. O robô não espera por ela e vincula."""
+    def tentar(tem_lista):
+        feito = []
+        tela = SimpleNamespace(query_selector=lambda s: object() if tem_lista and "raca" in s else None)
+        with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=lambda d, s: None, aguardar=lambda d: None,
+                                 lista=lambda d, s: SimpleNamespace(evaluate=lambda js: None),
+                                 conferir_endereco=lambda *a: None, resultado_do_cpf=lambda d: (2, "ERISON MARCHI"),
+                                 escolher=lambda d, s, t: feito.append(t),
+                                 vincular=lambda d, b, g, n: feito.append("vinculou"), avisos=[]):
+            robo.pessoa_fisica(tela, "ERISON MARCHI", "939.118.581-91", "grid")
+            return feito, robo.avisos[:]
+    feito, avisos = tentar(False)
+    assert feito == ["vinculou"] and any("ocultado" in a for a in avisos)
+    feito, _ = tentar(True)
+    assert feito == [robo.RACA_PADRAO, "vinculou"]
 
 
 def test_pular_cliente():
@@ -886,8 +1061,9 @@ def test_fechar_navegador():
 
 
 def test_chrome_do_servidor_sem_janela():
-    chamado = {}
-    contexto = SimpleNamespace(set_default_timeout=lambda t: None, pages=[SimpleNamespace(on=lambda *a: None)])
+    chamado, liberados = {}, []
+    contexto = SimpleNamespace(set_default_timeout=lambda t: None, pages=[SimpleNamespace(on=lambda *a: None)],
+                               grant_permissions=lambda p, origin: liberados.append((p, origin)))
 
     def abrir(perfil, **kw):
         chamado.update(kw)
@@ -899,6 +1075,8 @@ def test_chrome_do_servidor_sem_janela():
     assert "no_viewport" not in chamado and "--start-maximized" not in chamado["args"]
     # sem isso o PJe responde em inglês e o robô não reconhece "Código inválido" (tentaria de novo e bloquearia a conta)
     assert chamado["locale"] == "pt-BR" and chamado["timezone_id"] == "America/Cuiaba"
+    # o PJe chama o PJeOffice sem o Chrome perguntar a cada assinatura; só os endereços do PJe
+    assert liberados == [(["local-network-access"], o) for o in robo.ORIGENS_PJEOFFICE]
 
 
 def test_lixeira_e_concluido_fora_da_lista():
@@ -930,7 +1108,7 @@ def test_leitura_ia_entra_por_cima_das_regras():
         assert d["nome completo"] == "FULANA DE TAL SOUZA" and d["cpf"] == "111.444.777-35"
         assert d["valor da causa"] == "2.500,50" and d["endereço"].startswith("Rua A, 10")
         assert d["justiça gratuita"] == "SIM" and d["pedido de liminar ou antecipação de tutela"] == "NÃO"
-        assert d["cnpj"] == "03.507.415/0002-25"  # réu conhecido do escritório vale mais que o CNPJ da petição
+        assert d["cnpj"] == "03.507.415/0007-30"  # o CNPJ da petição vale mais que o do réu conhecido
         assert d["pessoa ativo"] == "FÍSICA" and d["pessoa passivo"] == "ÓRGÃO PÚBLICO"
         assert d["jurisdição"] == "CUIABÁ JUIZADOS"  # o que a IA não lê continua com as regras
         motivos = robo.motivos_da_inicial(pdf)

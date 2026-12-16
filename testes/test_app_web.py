@@ -12,7 +12,7 @@ import novo_processo as robo
 
 robo.ARQUIVO_HISTORICO = os.path.join(tempfile.mkdtemp(), "historico.jsonl")  # o relatório de verdade não recebe testes
 
-GLOBAIS = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+GLOBAIS = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
 
 
 def test_configuracao_e_correcao():
@@ -59,6 +59,18 @@ def test_configuracao_e_correcao():
             assert web.get("/api/escritorio").get_json()["assistente_feito"] is True
             assert robo.PREFIXO_ANEXO == "Anexo" and app_web.escritorio["nome"] == "Escritório Teste"
             assert robo.DICIONARIO[0]["assunto"] == "10433 - Dano Moral" and robo.PADRAO == {"jurisdição": "CUIABÁ CÍVEL"}
+            estado = {"ESTADO DE MATO GROSSO": "03507415000144"}
+            r = web.post("/api/escritorio", json={**corpo, "partes_conhecidas": estado, "cnpj_sempre": ["OUTRO RÉU"], "pje": {}})
+            assert r.status_code == 400 and "usar sempre" in r.get_json()["erro"]  # só réu conhecido pode ser "sempre"
+            r = web.post("/api/escritorio", json={**corpo, "partes_conhecidas": estado, "cnpj_sempre": list(estado), "pje": {}})
+            assert r.status_code == 200 and robo.CNPJ_SEMPRE == set(estado)
+            assert web.get("/api/escritorio").get_json()["cnpj_sempre"] == list(estado)
+            assert web.post("/api/escritorio", json={**corpo, "assinar_no_fim": True, "pje": {}}).status_code == 200
+            assert robo.ASSINAR and web.get("/api/escritorio").get_json()["assinar_no_fim"] is True
+            assert [n for n, _ in robo.etapas_do_cadastro()][-1] == "Assinatura"
+            with mock.patch.object(robo, "SERVIDOR", True):  # no servidor não há certificado: nunca assina
+                robo.carregar_escritorio()  # o escritorio.json gravado acima tem assinar_no_fim: true
+                assert robo.ASSINAR is False and len(robo.etapas_do_cadastro()) == 6
 
             # o modelo do escritório ("Nome do Autor") é lido; falta o resto: o cliente aparece com problema
             lista = web.get("/api/clientes").get_json()["clientes"]
@@ -245,9 +257,10 @@ import threading
 import time
 
 
-def pausar(resultado):
+def pausar(resultado, confirmar=""):
     """Põe o robô numa pausa (thread) e espera ela aparecer no estado."""
-    t = threading.Thread(target=lambda: resultado.append(app_web.pedir_ajuda(2, "Assuntos", "problema", "")))
+    t = threading.Thread(target=lambda: resultado.append(
+        app_web.pedir_ajuda(2, "Assuntos", "problema", "", confirmar=confirmar)))
     t.start()
     while not app_web.estado["pausa"]:
         time.sleep(0.01)
@@ -297,6 +310,16 @@ def test_pausa_no_servidor_mostra_o_rascunho():
             assert web.post("/api/responder", json={"resposta": "continuar"}).status_code == 200
             t.join()
             assert resultado == ["repetir", "continuar"]
+            t = pausar(resultado)  # pausa comum: "mesma pessoa" não vale
+            assert app_web.estado["pausa"]["confirmar"] is False
+            assert web.post("/api/responder", json={"resposta": "mesma pessoa"}).status_code == 400
+            web.post("/api/responder", json={"resposta": "repetir"})
+            t.join()
+            t = pausar(resultado, confirmar="88135373104")  # "São a mesma pessoa?"
+            assert app_web.estado["pausa"]["confirmar"] is True
+            assert web.post("/api/responder", json={"resposta": "mesma pessoa"}).status_code == 200
+            t.join()
+            assert resultado[-1] == "mesma pessoa"
         finally:
             app_web.estado["atual"] = ""
 

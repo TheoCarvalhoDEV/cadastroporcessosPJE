@@ -53,12 +53,14 @@ escritorio = robo.carregar_escritorio()
 robo.saida = estado["log"].append  # o Console da página lê daqui
 
 
-def pedir_ajuda(etapa, nome, problema, foto):
-    """(thread do robô) Mostra a pausa na página e espera a resposta: 'repetir', 'continuar' ou 'pular'."""
+def pedir_ajuda(etapa, nome, problema, foto, confirmar=""):
+    """(thread do robô) Mostra a pausa na página e espera a resposta: 'repetir', 'continuar' ou 'pular' (com
+    `confirmar`, a pausa pergunta "São a mesma pessoa?" e aceita também 'mesma pessoa')."""
     # o rascunho do cliente, para a pessoa resolver no PJe dela (no servidor ninguém mexe no Chrome do robô)
     id_rascunho = robo.rascunho_salvo(os.path.join(raiz(), estado["atual"])) if estado["atual"] else None
     estado["pausa"] = {"etapa": etapa, "nome": nome, "problema": problema, "foto": os.path.basename(foto or ""),
-                       "rascunho": robo.URL_RASCUNHO.format(id_rascunho) if id_rascunho else ""}
+                       "rascunho": robo.URL_RASCUNHO.format(id_rascunho) if id_rascunho else "",
+                       "confirmar": bool(confirmar)}
     try:
         return respostas.get()
     finally:
@@ -335,7 +337,7 @@ def ver_estado():
     desde = request.args.get("desde", 0, type=int)
     return jsonify(tarefa=estado["tarefa"], atual=estado["atual"], pausa=estado["pausa"],
                    resultados=estado["resultados"], log=estado["log"][desde:], total=len(estado["log"]),
-                   etapas=[n for n, _ in robo.ETAPAS], autenticador=estado["autenticador"],
+                   etapas=[n for n, _ in robo.etapas_do_cadastro()], autenticador=estado["autenticador"],
                    teste_login=estado["teste_login"], ia_lidas=estado["ia_lidas"], ia_lendo=estado["ia_lendo"],
                    ia_segundos=int(time.time() - estado["ia_desde"]) if estado["ia_lendo"] else 0, ia_ultima=estado["ia_ultima"])
 
@@ -346,9 +348,9 @@ def ver_escritorio():
     return jsonify(servidor=robo.SERVIDOR, ia=robo.IA,
         nome=escritorio.get("nome", ""), cor=escritorio.get("cor", COR_PADRAO), logo=escritorio.get("logo", ""), pasta_clientes=raiz(),
         assistente_feito=bool(escritorio.get("assistente_feito")),  # o primeiro acesso (assistente da página) terminou
-        pausa_segundos=robo.PAUSA_SEGUNDOS, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
+        pausa_segundos=robo.PAUSA_SEGUNDOS, assinar_no_fim=robo.ASSINAR, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
         anexo_primeiro=robo.TIPOS_ANEXO[0], anexo_demais=robo.TIPOS_ANEXO[1], rotulos_docx=robo.ROTULOS_DOCX,
-        partes_conhecidas=robo.CNPJ_CONHECIDO, dicionario=robo.DICIONARIO, padrao=robo.PADRAO,
+        partes_conhecidas=robo.CNPJ_CONHECIDO, cnpj_sempre=sorted(robo.CNPJ_SEMPRE),dicionario=robo.DICIONARIO, padrao=robo.PADRAO,
         campos=CAMPOS, pessoas=list(robo.PESSOAS),
         pje={"cpf": pje.get("cpf", ""), "tem_senha": bool(pje.get("senha")), "tem_totp": bool(pje.get("totp_key"))})
 
@@ -379,12 +381,16 @@ def salvar_escritorio():
     for c, v in novo.get("partes_conhecidas", {}).items():
         if not robo.cnpj_valido(re.sub(r"\D", "", v)):
             erros.append(f"CNPJ de '{c}' inválido")
+    sempre = novo.get("cnpj_sempre", [])
+    if not isinstance(sempre, list) or any(n not in novo.get("partes_conhecidas", {}) for n in sempre):
+        erros.append("réu marcado para usar sempre o CNPJ precisa estar nos réus conhecidos")
     for t in novo.get("dicionario", []):
         if not t.get("frases"):
             erros.append(f"a linha do dicionário com o assunto '{t.get('assunto') or 'vazio'}' precisa de pelo menos uma palavra")
     if erros:
         abort(400, "Confira: " + "; ".join(erros) + ".")
     novo["pausa_segundos"] = float(novo.get("pausa_segundos") or 0)
+    novo["assinar_no_fim"] = novo.get("assinar_no_fim") is True and not robo.SERVIDOR  # servidor: sem certificado, não assina
     robo.gravar_json(robo.ARQUIVO_ESCRITORIO, novo)
     antigo = robo.ler_config()
     config = dict(antigo)  # o config.json tem outras chaves (folder_path, headless): mantém
@@ -760,11 +766,13 @@ def fechar_autenticador():
 @app.post("/api/responder")
 def responder():
     resposta = request.get_json().get("resposta")
-    if not estado["pausa"] or resposta not in ("repetir", "continuar", "pular"):
+    validas = ("repetir", "continuar", "pular") + (("mesma pessoa",) if (estado["pausa"] or {}).get("confirmar") else ())
+    if not estado["pausa"] or resposta not in validas:
         abort(400, "O robô não está esperando resposta.")
     if robo.SERVIDOR and resposta == "continuar" and not estado["pausa"].get("rascunho"):
         abort(400, "Ainda não existe rascunho no PJe: use Tentar de novo ou Pular.")
-    robo.log(f"Resposta: {dict(repetir='Tentar de novo', continuar='Continuar (fiz à mão)', pular='Pular cliente')[resposta]}")
+    robo.log(f"Resposta: {dict(repetir='Tentar de novo', continuar='Continuar (fiz à mão)', pular='Pular cliente')
+                          .get(resposta, 'Sim, é a mesma pessoa')}")
     respostas.put(resposta)
     return jsonify(ok=True)
 
@@ -851,7 +859,7 @@ def relatorio(eventos, periodo, hoje):
         "minutos": round(sum(c.get("segundos", 0) for c in prontos) / len(prontos) / 60, 1) if prontos else None,
         "pausas": len(pausas), "sozinho": len(sozinho),
         "etapas": [{"etapa": n, "pausas": sum(p.get("etapa") == n for p in pausas),
-                    "sozinho": sum(s.get("etapa") == n for s in sozinho)} for n, _ in robo.ETAPAS],
+                    "sozinho": sum(s.get("etapa") == n for s in sozinho)} for n, _ in robo.etapas_do_cadastro()],
         "problemas": problemas,
         "campos": [{"campo": NOMES.get(c, c), "vezes": n} for c, n in campos.most_common()],
         "ultimos": cadastros[::-1][:20],
