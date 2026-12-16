@@ -140,6 +140,17 @@ class Problema(Exception):
     """O que o robô não resolve sozinho (dado errado, PJe recusou...): pausa e pergunta o que fazer."""
 
 
+class ConfirmarNome(Problema):
+    """CPF bateu e o nome tem um nome a mais ou a menos (casamento, nome antigo): a pausa pergunta se é a mesma
+    pessoa. `cpf` (só dígitos) entra em NOMES_CONFIRMADOS quando respondem que sim."""
+    def __init__(self, mensagem, cpf):
+        super().__init__(mensagem)
+        self.cpf = cpf
+
+
+NOMES_CONFIRMADOS = set()  # CPFs confirmados na pausa ("Sim, é a mesma pessoa") enquanto o robô está aberto
+
+
 class Pulado(SystemExit):
     """Responderam 'Pular este cliente' numa pausa (para o relatório separar de erro)."""
 
@@ -1164,9 +1175,10 @@ parar = False  # a interface liga quando clicam em Parar; o robô para na próxi
 navegador_atual = None  # a página do Chrome do robô; navegador() abre outro se a janela for fechada
 
 
-def pedir_ajuda(etapa, nome_etapa, problema, foto):
+def pedir_ajuda(etapa, nome_etapa, problema, foto, confirmar=""):
     """Chamada quando o robô não consegue seguir. A interface troca por uma função que mostra o painel de
-    pausa e devolve 'repetir', 'continuar' ou 'pular'. Na linha de comando, para no primeiro problema."""
+    pausa e devolve 'repetir', 'continuar' ou 'pular' (com `confirmar`, um CPF: também 'mesma pessoa').
+    Na linha de comando, para no primeiro problema."""
     return "pular"
 
 
@@ -1454,11 +1466,15 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     digitar(d, "input[id$=':preCadastroPessoaFisica_nrCPF']", cpf)
     clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
     nome_receita = valor(visivel(d, "input[id$=':dsNomeCivil']"))
-    if not mesma_pessoa(nome_receita, nome):
-        raise Problema(f"O CPF {cpf} é de '{nome_receita}', mas o documento diz '{nome}'. Parei sem vincular.")
-    if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):  # sobrenome a mais ou a menos
-        avisos.append(f"Nome na Receita '{nome_receita.strip()}' e no documento '{nome}' (sobrenome a mais ou a "
-                      "menos): vinculado pelo CPF com o nome da Receita, confira.")
+    if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):
+        if not mesma_pessoa(nome_receita, nome):
+            raise Problema(f"O CPF {cpf} é de '{nome_receita}', mas o documento diz '{nome}'. Parei sem vincular.")
+        digitos = re.sub(r"\D", "", cpf)
+        if digitos not in NOMES_CONFIRMADOS:  # um nome a mais ou a menos: quem decide é a pessoa
+            raise ConfirmarNome(f"O CPF {cpf} é de '{nome_receita}' e o documento diz '{nome}': um nome a mais ou a "
+                                "menos. São a mesma pessoa?", digitos)
+        avisos.append(f"Nome na Receita '{nome_receita.strip()}' e no documento '{nome}': você confirmou que é a "
+                      "mesma pessoa; vinculado com o nome da Receita.")
     nome = nome_receita.strip()  # daqui em diante, o nome como a Receita escreve
     clicar(d, "input[id$=':btnConfirmarCadastro']")
     # 2º passo: o tipo aparece preenchido, mas o servidor só registra com um 'change'. Isso zera a Raça/Cor,
@@ -1861,6 +1877,7 @@ def cadastrar(cliente):
             continue
         falhas = 0
         while True:
+            confirmar = ""  # CPF quando a pausa pergunta "São a mesma pessoa?"
             try:
                 if recarregar:
                     recuperar(id_rascunho)
@@ -1870,7 +1887,7 @@ def cadastrar(cliente):
                     anotar("sozinho", cliente=pasta_nome, etapa=nome, problema=problema, vezes=falhas)
                 break
             except Problema as e:
-                problema = str(e)
+                problema, confirmar = str(e), getattr(e, "cpf", "")
             except Exception as e:  # técnico: tempo esgotado, elemento sumiu, PJe fora, Chrome fechado...
                 id_rascunho = id_rascunho or id_do_rascunho(navegador_atual)
                 recarregar = True
@@ -1883,7 +1900,7 @@ def cadastrar(cliente):
                     continue
             log(f"  PAUSADO: {problema}")
             foto = guardar_tela(pasta_nome, n)
-            resposta = pedir_ajuda(n, nome, problema, foto)
+            resposta = pedir_ajuda(n, nome, problema, foto, confirmar=confirmar)
             anotar("pausa", cliente=pasta_nome, etapa=nome, problema=problema, foto=os.path.basename(foto or ""),
                    resposta="parar" if parar else resposta)
             recarregar = True
@@ -1892,6 +1909,8 @@ def cadastrar(cliente):
             if resposta == "continuar":
                 avisos.append(f"Etapa {n} ({nome}) feita à mão: confira.")
                 break
+            if resposta == "mesma pessoa" and confirmar:  # refaz a etapa: agora o nome passa
+                NOMES_CONFIRMADOS.add(confirmar)
             falhas = 0  # "repetir"
         if n == 1:
             id_rascunho = id_rascunho or id_do_rascunho(navegador_atual)

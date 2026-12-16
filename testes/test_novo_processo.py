@@ -541,8 +541,8 @@ def rodar(etapas, respostas=()):
     """cadastrar() com etapas falsas. Devolve (pendências ou SystemExit, ids passados a recuperar, perguntas)."""
     chrome, recuperou, perguntas, respostas = ChromeFalso(), [], [], list(respostas)
 
-    def ajuda(n, nome, problema, foto):
-        perguntas.append((n, problema))
+    def ajuda(n, nome, problema, foto, confirmar=""):
+        perguntas.append((n, problema) + ((confirmar,) if confirmar else ()))
         return respostas.pop(0)
     with mock.patch.multiple(robo, ETAPAS=etapas, navegador=lambda: chrome, navegador_atual=chrome,
                              recuperar=recuperou.append, guardar_tela=lambda *a: "", pedir_ajuda=ajuda,
@@ -583,6 +583,43 @@ def test_problema_pausa_direto_e_repetir():
     assert perguntas == [(3, "sem endereço")]
     assert recuperou == ["123"] and chamadas == [False, True]
     assert isinstance(pend, list)
+
+
+def test_nome_a_mais_pergunta_e_segue_quando_confirmam():
+    chamadas, cpf = [], "88135373104"
+    pergunta = robo.ConfirmarNome("um nome a mais ou a menos. São a mesma pessoa?", cpf)
+
+    def passa_se_confirmado(d):
+        if cpf not in robo.NOMES_CONFIRMADOS:
+            raise pergunta
+    with mock.patch.object(robo, "NOMES_CONFIRMADOS", set()):
+        pend, _, perguntas = rodar(seis(e3=etapa(passa_se_confirmado, passa_se_confirmado, chamadas=chamadas)),
+                                   respostas=["mesma pessoa"])
+        assert perguntas == [(3, str(pergunta), cpf)]  # a pausa recebeu o CPF para perguntar
+        assert chamadas == [False, True] and isinstance(pend, list)  # refez a etapa e seguiu
+        assert robo.NOMES_CONFIRMADOS == {cpf}
+
+
+def test_pessoa_fisica_pergunta_so_quando_falta_ou_sobra_um_nome():
+    class Passou(Exception):
+        pass
+
+    def tentar(receita, documento, confirmados=()):
+        def clicar(d, seletor):
+            if "btnConfirmarCadastro" in seletor:
+                raise Passou()  # passou da conferência do nome
+        with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=clicar, visivel=lambda d, s: None,
+                                 valor=lambda e: receita, NOMES_CONFIRMADOS=set(confirmados)):
+            try:
+                robo.pessoa_fisica(None, documento, "881.353.731-04", "grid")
+            except Exception as e:
+                return e
+    karla = ("KARLA SILVA OLIVEIRA", "KARLA SILVA OLIVEIRA SANDRINI")
+    assert isinstance(tentar(*karla), robo.ConfirmarNome) and tentar(*karla).cpf == "88135373104"
+    assert isinstance(tentar(*karla, confirmados={"88135373104"}), Passou)  # confirmado: segue
+    assert isinstance(tentar("KARLA SILVA OLIVEIRA", "KARLA SILVA OLIVEIRA"), Passou)  # igual: nem pergunta
+    outro = tentar("MARIA SOUZA", "KARLA SILVA")  # outra pessoa: para como antes, sem a pergunta
+    assert type(outro) is robo.Problema and "Parei sem vincular" in str(outro)
 
 
 def test_pular_cliente():

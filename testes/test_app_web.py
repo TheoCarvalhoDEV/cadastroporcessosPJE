@@ -257,9 +257,10 @@ import threading
 import time
 
 
-def pausar(resultado):
+def pausar(resultado, confirmar=""):
     """Põe o robô numa pausa (thread) e espera ela aparecer no estado."""
-    t = threading.Thread(target=lambda: resultado.append(app_web.pedir_ajuda(2, "Assuntos", "problema", "")))
+    t = threading.Thread(target=lambda: resultado.append(
+        app_web.pedir_ajuda(2, "Assuntos", "problema", "", confirmar=confirmar)))
     t.start()
     while not app_web.estado["pausa"]:
         time.sleep(0.01)
@@ -309,6 +310,16 @@ def test_pausa_no_servidor_mostra_o_rascunho():
             assert web.post("/api/responder", json={"resposta": "continuar"}).status_code == 200
             t.join()
             assert resultado == ["repetir", "continuar"]
+            t = pausar(resultado)  # pausa comum: "mesma pessoa" não vale
+            assert app_web.estado["pausa"]["confirmar"] is False
+            assert web.post("/api/responder", json={"resposta": "mesma pessoa"}).status_code == 400
+            web.post("/api/responder", json={"resposta": "repetir"})
+            t.join()
+            t = pausar(resultado, confirmar="88135373104")  # "São a mesma pessoa?"
+            assert app_web.estado["pausa"]["confirmar"] is True
+            assert web.post("/api/responder", json={"resposta": "mesma pessoa"}).status_code == 200
+            t.join()
+            assert resultado[-1] == "mesma pessoa"
         finally:
             app_web.estado["atual"] = ""
 

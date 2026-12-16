@@ -2183,12 +2183,15 @@ function cartaoPausa(p) {
         h("figcaption", { class: "row t-xs t-3", style: "padding:8px 12px;border-top:1px solid var(--line)" }, ic("camera", "ic-sm"), "Foto da tela do PJe tirada pelo robô quando ele parou")) : null,
       h("div", { class: "col g-14 min-0", style: "flex:1 1 280px" },
         h("div", { class: "col g-4" }, h("span", { class: "lbl" }, "O que aconteceu"), h("p", { class: "quebra" }, `Na etapa ${nomeEtapa(p.nome)}: ${p.problema}`)),
-        h("div", { class: "col g-4" }, h("span", { class: "lbl" }, "O que você pode fazer"), h("p", { class: "t-2" }, cfg.servidor
+        h("div", { class: "col g-4" }, h("span", { class: "lbl" }, "O que você pode fazer"), h("p", { class: "t-2" }, p.confirmar
+          ? "Se for a mesma pessoa (ex.: sobrenome de casamento), clique em “Sim, é a mesma pessoa”: o robô vincula pelo CPF com o nome da Receita e continua. Se não for, pule este cliente e confira o CPF na ficha."
+          : cfg.servidor
           ? "Tentar de novo: muitas vezes o PJe só demorou para carregar. Se não der, abra o rascunho no seu PJe, resolva lá e clique em “Já resolvi no meu PJe, continuar”."
           : "Tentar de novo: muitas vezes o PJe só demorou para carregar. Se não der, resolva no Chrome do robô e clique em “Já fiz no PJe, continuar”.")),
         feitas.length ? h("div", { class: "row t-sm t-2 a-ini" }, ic("check", "ic-sm t-ok"), h("span", {}, `Já está salvo no rascunho: ${juntar(feitas)}.`)) : null,
         cfg.servidor && p.rascunho ? h("a", { href: p.rascunho, target: "_blank", rel: "noopener", class: "link-ac" }, ic("link", "ic-sm"), "Abrir o rascunho no PJe") : null)),
-    R.botoesPausa = h("div", { class: "row wrap pausa-botoes" }, botaoPausa("btn-p", "refresh", "Tentar de novo", "repetir"), continuar,
+    R.botoesPausa = h("div", { class: "row wrap pausa-botoes" },
+      p.confirmar ? botaoPausa("btn-p", "check", "Sim, é a mesma pessoa", "mesma pessoa") : botaoPausa("btn-p", "refresh", "Tentar de novo", "repetir"), continuar,
       botaoPausa("btn-g", "skip", "Pular este cliente", "pular")),
     h("div", { class: "row t-xs t-2 pausa-rodape" }, ic("bell", "ic-sm"), "Enquanto o robô espera, a aba do navegador mostra “(1) O robô precisa de você”."));
 }

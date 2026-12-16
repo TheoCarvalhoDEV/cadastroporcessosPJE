@@ -53,12 +53,14 @@ escritorio = robo.carregar_escritorio()
 robo.saida = estado["log"].append  # o Console da página lê daqui
 
 
-def pedir_ajuda(etapa, nome, problema, foto):
-    """(thread do robô) Mostra a pausa na página e espera a resposta: 'repetir', 'continuar' ou 'pular'."""
+def pedir_ajuda(etapa, nome, problema, foto, confirmar=""):
+    """(thread do robô) Mostra a pausa na página e espera a resposta: 'repetir', 'continuar' ou 'pular' (com
+    `confirmar`, a pausa pergunta "São a mesma pessoa?" e aceita também 'mesma pessoa')."""
     # o rascunho do cliente, para a pessoa resolver no PJe dela (no servidor ninguém mexe no Chrome do robô)
     id_rascunho = robo.rascunho_salvo(os.path.join(raiz(), estado["atual"])) if estado["atual"] else None
     estado["pausa"] = {"etapa": etapa, "nome": nome, "problema": problema, "foto": os.path.basename(foto or ""),
-                       "rascunho": robo.URL_RASCUNHO.format(id_rascunho) if id_rascunho else ""}
+                       "rascunho": robo.URL_RASCUNHO.format(id_rascunho) if id_rascunho else "",
+                       "confirmar": bool(confirmar)}
     try:
         return respostas.get()
     finally:
@@ -764,11 +766,13 @@ def fechar_autenticador():
 @app.post("/api/responder")
 def responder():
     resposta = request.get_json().get("resposta")
-    if not estado["pausa"] or resposta not in ("repetir", "continuar", "pular"):
+    validas = ("repetir", "continuar", "pular") + (("mesma pessoa",) if (estado["pausa"] or {}).get("confirmar") else ())
+    if not estado["pausa"] or resposta not in validas:
         abort(400, "O robô não está esperando resposta.")
     if robo.SERVIDOR and resposta == "continuar" and not estado["pausa"].get("rascunho"):
         abort(400, "Ainda não existe rascunho no PJe: use Tentar de novo ou Pular.")
-    robo.log(f"Resposta: {dict(repetir='Tentar de novo', continuar='Continuar (fiz à mão)', pular='Pular cliente')[resposta]}")
+    robo.log(f"Resposta: {dict(repetir='Tentar de novo', continuar='Continuar (fiz à mão)', pular='Pular cliente')
+                          .get(resposta, 'Sim, é a mesma pessoa')}")
     respostas.put(resposta)
     return jsonify(ok=True)
 
