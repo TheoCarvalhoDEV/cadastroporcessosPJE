@@ -1241,7 +1241,7 @@ function desenharFaixas() {
     : [h("b", {}, "Sem conexão com o programa."), " Confira se ele está aberto (Abrir cadastro.bat). A página tenta de novo sozinha."]);
   $("#faixa-offline").hidden = navigator.onLine;
   // pulou o primeiro acesso sem o login do PJe: lembra aqui, sem prender a pessoa no assistente (nos Ajustes o cartão já diz)
-  $("#faixa-login").hidden = !cfg || !$("#tela-config").hidden || !!(cfg.pje.cpf && cfg.pje.tem_senha && cfg.pje.tem_totp);
+  $("#faixa-login").hidden = !cfg || !$("#tela-config").hidden || loginPronto();
   const mini = $("#robo-mini");
   mini.hidden = !(est.tarefa && !p && vista === "ficha" && !semConexao);
   if (!mini.hidden) {
@@ -2362,9 +2362,9 @@ function desenharConfig() {
   desenharAutenticador();
 }
 function cartaoAcesso() {
-  const p = cfg.pje, pronto = p.cpf && p.tem_senha && p.tem_totp;
-  const falta = [!p.tem_senha && "a senha", !p.tem_totp && "o código de 6 números"].filter(Boolean);
-  const testar = h("button", { class: "btn", type: "button", disabled: !(p.cpf && p.tem_senha), onclick: async () => {
+  const p = cfg.pje, cert = !!cfg.login_certificado, pronto = loginPronto();
+  const falta = [!cert && !p.tem_senha && "a senha", !p.tem_totp && "o código de 6 números"].filter(Boolean);
+  const testar = h("button", { class: "btn", type: "button", disabled: !cert && !(p.cpf && p.tem_senha), onclick: async () => {
       if (haMudancas) return avisar("Salve as alterações antes de testar.");
       testeDesde = Date.now();
       try { await api("/api/testar-login", {}); await atualizarEstado(); } catch (e) { testeDesde = 0; avisar(e.message); }
@@ -2383,8 +2383,15 @@ function cartaoAcesso() {
     h("h2", { class: "h2", id: "aj-pje" }, "Acesso ao PJe"),
     h("div", { class: "row wrap g-10" },
       pronto ? h("span", { class: "bd bd-ok" }, ic("lock"), "Login guardado") : h("span", { class: "bd bd-warn" }, ic("alert"), "Falta configurar"),
-      h("p", { class: "grow min-220" }, p.cpf ? ["O robô entra com o CPF terminado em ", h("span", { class: "mono b" }, "-" + digitos(p.cpf).slice(-2)), "."]
-        : "O robô ainda não tem o login do PJe do escritório.", p.cpf && falta.length ? ` Falta ${juntar(falta)}.` : "")),
+      h("p", { class: "grow min-220" }, cert ? "O robô entra com o certificado digital, pelo PJeOffice deste computador, e o código de 6 números."
+        : p.cpf ? ["O robô entra com o CPF terminado em ", h("span", { class: "mono b" }, "-" + digitos(p.cpf).slice(-2)), "."]
+        : "O robô ainda não tem o login do PJe do escritório.", (cert || p.cpf) && falta.length ? ` Falta ${juntar(falta)}.` : "")),
+    cfg.servidor ? null : h("div", { class: "col g-6" },
+      h("label", { class: "in-l", for: "aj-entrar" }, "Neste computador, o robô entra no PJe com"),
+      h("select", { id: "aj-entrar", class: "in max-420", onchange: ev => { cfg.login_certificado = ev.target.value === "cert"; mudou(); } },
+        h("option", { value: "senha", selected: !cert }, "CPF, senha e código de 6 números"),
+        h("option", { value: "cert", selected: cert }, "Certificado digital (PJeOffice)")),
+      h("p", { class: "t-xs t-3" }, "Com o certificado, o PJe busca na Receita o CPF de quem ainda não tem cadastro nele (com senha, não busca). Precisa do PJeOffice Pro aberto e do certificado instalado neste computador; em outro computador, escolha lá. O PJe pede o código de 6 números também com o certificado: o robô usa o mesmo que já gera.")),
     h("div", { class: "row wrap g-8" }, testar,
       h("button", { class: "btn", type: "button", onclick: () => abrirAssistente(2, "alterar") }, p.cpf ? "Trocar a senha" : "Configurar o login"), botaoQR),
     h("div", { class: "col g-12", id: "autenticador" }));
@@ -2492,7 +2499,9 @@ function listaDeRegras(lista, colunas, { tipo, mostrar, textoNovo, vazio }) {
 let assist = null, testeDesde = 0;
 const refTeste = {};  // o relógio e a barra de "Entrando no PJe com este login…" (mudam a cada consulta do estado)
 const PASSOS_ASS = ["Escritório", "Login do PJe", "Pasta do cliente", "Tudo pronto"];
-const precisaAssistente = () => !cfg.assistente_feito && !(cfg.pje.cpf && cfg.pje.tem_senha && cfg.pje.tem_totp);
+// com o certificado (só modo local) o robô entra pelo PJeOffice sem CPF e senha; o código de 6 números o PJe pede igual
+const loginPronto = () => !!(cfg.pje.tem_totp && (cfg.login_certificado || (cfg.pje.cpf && cfg.pje.tem_senha)));
+const precisaAssistente = () => !cfg.assistente_feito && !loginPronto();
 function abrirAssistente(passo = 1, modo = "primeiro") {
   assist = { passo, modo, codigo: cfg.pje.tem_totp ? "celular" : null, msg: "", testando: false, falhou: false };
   pjeDigitado = { cpf: cfg.pje.cpf, senha: "", totp_key: "" };
@@ -2704,7 +2713,7 @@ function assDocumentos() {
     }, { textoAvancar: "Concluir" })};
 }
 function assPronto() {
-  const p = cfg.pje, acesso = p.cpf && p.tem_senha && p.tem_totp, testado = est.teste_login && est.teste_login.ok;
+  const acesso = loginPronto(), testado = est.teste_login && est.teste_login.ok;
   const item = (ok, texto) => h("div", { class: "row a-ini" }, ic(ok ? "check" : "alert", ok ? "t-ok" : "t-warn"), h("span", {}, texto));
   return {
     secao: h("section", { class: "col ob-sec g-20" },

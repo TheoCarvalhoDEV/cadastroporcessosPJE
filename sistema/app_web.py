@@ -348,7 +348,7 @@ def ver_escritorio():
     return jsonify(servidor=robo.SERVIDOR, ia=robo.IA,
         nome=escritorio.get("nome", ""), cor=escritorio.get("cor", COR_PADRAO), logo=escritorio.get("logo", ""), pasta_clientes=raiz(),
         assistente_feito=bool(escritorio.get("assistente_feito")),  # o primeiro acesso (assistente da página) terminou
-        pausa_segundos=robo.PAUSA_SEGUNDOS, assinar_no_fim=robo.ASSINAR, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
+        pausa_segundos=robo.PAUSA_SEGUNDOS, assinar_no_fim=robo.ASSINAR, login_certificado=robo.LOGIN_CERTIFICADO, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
         anexo_primeiro=robo.TIPOS_ANEXO[0], anexo_demais=robo.TIPOS_ANEXO[1], rotulos_docx=robo.ROTULOS_DOCX,
         partes_conhecidas=robo.CNPJ_CONHECIDO, cnpj_sempre=sorted(robo.CNPJ_SEMPRE),dicionario=robo.DICIONARIO, padrao=robo.PADRAO,
         campos=CAMPOS, pessoas=list(robo.PESSOAS),
@@ -391,6 +391,7 @@ def salvar_escritorio():
         abort(400, "Confira: " + "; ".join(erros) + ".")
     novo["pausa_segundos"] = float(novo.get("pausa_segundos") or 0)
     novo["assinar_no_fim"] = novo.get("assinar_no_fim") is True and not robo.SERVIDOR  # servidor: sem certificado, não assina
+    novo["login_certificado"] = novo.get("login_certificado") is True and not robo.SERVIDOR  # nem entra com ele
     robo.gravar_json(robo.ARQUIVO_ESCRITORIO, novo)
     antigo = robo.ler_config()
     config = dict(antigo)  # o config.json tem outras chaves (folder_path, headless): mantém
@@ -700,7 +701,7 @@ def testar_login():
 @app.post("/api/testar-login")
 def iniciar_teste_login():
     config = robo.ler_config()
-    if not (config.get("cpf") and config.get("senha")):
+    if not robo.LOGIN_CERTIFICADO and not (config.get("cpf") and config.get("senha")):
         abort(400, "Salve o CPF e a senha do PJe antes de testar.")
     if estado["tarefa"]:
         abort(409, "O robô já está trabalhando. Espere terminar ou clique em Parar.")

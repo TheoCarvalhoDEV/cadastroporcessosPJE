@@ -84,6 +84,7 @@ ARQUIVO_CORRECOES = "correcoes.json"  # correções feitas na interface, dentro 
 # Pausa (segundos) depois de cada ação, para acompanhar na tela etapa por etapa.
 # O elemento que o robô vai mexer fica contornado de vermelho. 0 = velocidade normal.
 PAUSA_SEGUNDOS = 3
+LOGIN_CERTIFICADO = False  # Ajustes: entrar no PJe com o certificado (PJeOffice deste PC) em vez de CPF, senha e código. Só no modo local
 ASSINAR = False  # Ajustes: assinar os documentos no fim. Só no modo local: o PJeOffice e o certificado A1 estão neste PC
 
 TENTATIVAS_AUTOMATICAS = 2  # por etapa, antes de pausar e pedir ajuda
@@ -105,7 +106,7 @@ ARQUIVO_HISTORICO = os.path.join(DADOS, "historico.jsonl")  # um acontecimento p
 def carregar_escritorio():
     """Personalização do escritório (escritorio.json, gravado pela interface web) por cima dos padrões acima.
     Sem o arquivo, valem os padrões. Devolve o que foi lido ({} sem arquivo)."""
-    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, CNPJ_SEMPRE, ASSINAR, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
+    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, CNPJ_SEMPRE, ASSINAR, LOGIN_CERTIFICADO, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
     if not os.path.exists(ARQUIVO_ESCRITORIO):
         return {}
     with open(ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
@@ -121,6 +122,7 @@ def carregar_escritorio():
     RACA_PADRAO = e.get("raca_padrao") or RACA_PADRAO
     PAUSA_SEGUNDOS = e.get("pausa_segundos", PAUSA_SEGUNDOS)
     ASSINAR = bool(e.get("assinar_no_fim")) and not SERVIDOR
+    LOGIN_CERTIFICADO = bool(e.get("login_certificado")) and not SERVIDOR
     PREFIXO_ANEXO = e.get("prefixo_anexo", PREFIXO_ANEXO)
     TIPOS_ANEXO = (e.get("anexo_primeiro") or TIPOS_ANEXO[0], e.get("anexo_demais") or TIPOS_ANEXO[1])
     ROTULOS_DOCX = {k.lower().strip(): v for k, v in e.get("rotulos_docx", ROTULOS_DOCX).items() if k.strip()}
@@ -819,6 +821,7 @@ def abrir_navegador():
 
     def alerta(dialogo):
         log(f"  Alerta do navegador: {dialogo.message}")
+        alertas.append(dialogo.message)  # o login com certificado só avisa por alerta (ex.: PJeOffice fechado)
         dialogo.accept()
     pagina.on("dialog", alerta)
     return pagina
@@ -1026,37 +1029,92 @@ def cpf_e_senha(d, config):
     sys.exit(f"O PJe recusou o login: {mensagens_da_tela(d)}")
 
 
-def entrar(d):
-    """Login por CPF + senha + código TOTP (sem certificado). Os três vêm do config.json.
-    Se a sessão ainda estiver ativa, só confere o painel."""
+alertas = []  # mensagens dos alertas do navegador (o handler de abrir_navegador guarda aqui)
+ESPERA_CERTIFICADO = 120  # s: na 1ª vez o PJeOffice pode abrir a janela dele (escolher o certificado, senha)
+entrou_com_certificado = False  # a sessão aberta agora foi feita com o certificado (a de senha não busca CPF novo na Receita)
+
+
+def com_certificado(d):
+    """Login pelo botão CERTIFICADO DIGITAL: a página chama o PJeOffice deste computador (localhost:8800), que
+    assina o desafio com o certificado e o PJe entra. Os erros chegam como alerta do navegador."""
+    global entrou_com_certificado
+    d.goto(URL_LOGIN)
+    esperar_ate(lambda: d.query_selector("#kc-pje-office") or logado(d))
+    if not logado(d):
+        log("Fazendo login (certificado digital, pelo PJeOffice)...")
+        alertas.clear()
+        clicar(d, "#kc-pje-office")
+        try:
+            esperar_ate(lambda: logado(d) or d.query_selector("#otp") or d.query_selector(NOVO_AUTENTICADOR) or alertas
+                        or mensagens_da_tela(d), ESPERA_CERTIFICADO)
+        except TempoEsgotado:
+            sys.exit(f"O PJeOffice não respondeu em {ESPERA_CERTIFICADO // 60} minutos. Veja se ele abriu uma janela pedindo "
+                     "para escolher o certificado ou a senha dele, e tente de novo.")
+        if "encontrar o PJe Office" in " ".join(alertas):
+            sys.exit("O PJeOffice não está aberto neste computador. Abra o PJeOffice Pro (precisa dele e do certificado "
+                     "instalados aqui) e tente de novo, ou, em Ajustes > Acesso ao PJe, volte para CPF, senha e código.")
+        if d.query_selector(NOVO_AUTENTICADOR):
+            sys.exit("O PJe está pedindo para cadastrar um autenticador novo (alguém clicou em 'Configurar novo "
+                     "dispositivo'). " + CONFIGURE_NO_ROBO)
+        if d.query_selector("#otp"):  # o PJe pede o código de 2 fatores também depois do certificado
+            digitar_codigo(d, ler_config())
+        elif not logado(d):
+            sys.exit(f"O login com certificado não deu certo: {' | '.join(alertas) or mensagens_da_tela(d)}")
+    entrou_com_certificado = True
+
+
+def sair_do_pje(d):
+    sair = d.query_selector("a[href*='logout.seam']")
+    if sair:
+        d.goto(urljoin(d.url, sair.get_attribute("href")))
+
+
+def com_senha(d):
+    """Login por CPF + senha + código TOTP, os três do config.json."""
+    global entrou_com_certificado
+    entrou_com_certificado = False
     config = ler_config()
     if not (config.get("cpf") and config.get("senha")):
         sys.exit("Falta o login do PJe (CPF e senha). Preencha em Configurações > Login do PJe e clique em Salvar alterações.")
-    try:
-        if logado(d):  # recuperando no meio do cadastro com a sessão viva: não precisa logar de novo
-            return d
-    except ErroDoNavegador:
-        pass
     tela = cpf_e_senha(d, config)
     if tela == "novo autenticador":  # não conclui sozinho no meio do cadastro: trocaria o código do celular do advogado
         sys.exit("O PJe está pedindo para cadastrar um autenticador novo (alguém clicou em 'Configurar novo dispositivo'). "
                  + CONFIGURE_NO_ROBO)
     if tela == "codigo":
-        if not config.get("totp_key"):
-            sys.exit("Falta a chave do autenticador do PJe. " + CONFIGURE_NO_ROBO)
-        chave = limpar_chave(config["totp_key"])
-        if not chave:
-            sys.exit(f"{CHAVE_INVALIDA[0].upper()}{CHAVE_INVALIDA[1:]}. Cole de novo em Configurações > Login do PJe "
-                     "ou clique em 'Configurar o código pelo robô'.")
-        visivel(d, "#otp").fill(pyotp.TOTP(chave).now())
-        visivel(d, "xpath=//input[@type='submit' or @value='VALIDAR' or @value='Validar']").click()
-        try:
-            esperar_ate(lambda: logado(d) or mensagens_da_tela(d), 40)
-        except TempoEsgotado:
-            pass  # a espera abaixo dá o erro de tempo (e o cadastro tenta de novo)
-        if "inválido" in mensagens_da_tela(d).lower():
-            sys.exit("O PJe recusou o código do autenticador: a chave guardada não vale mais (alguém configurou um "
-                     "dispositivo novo?). " + CONFIGURE_NO_ROBO)
+        digitar_codigo(d, config)
+
+
+def digitar_codigo(d, config):
+    """Tela do código de 2 fatores (vem depois da senha e também depois do certificado): o código da chave guardada."""
+    if not config.get("totp_key"):
+        sys.exit("Falta a chave do autenticador do PJe. " + CONFIGURE_NO_ROBO)
+    chave = limpar_chave(config["totp_key"])
+    if not chave:
+        sys.exit(f"{CHAVE_INVALIDA[0].upper()}{CHAVE_INVALIDA[1:]}. Cole de novo em Configurações > Login do PJe "
+                 "ou clique em 'Configurar o código pelo robô'.")
+    visivel(d, "#otp").fill(pyotp.TOTP(chave).now())
+    visivel(d, "xpath=//input[@type='submit' or @value='VALIDAR' or @value='Validar']").click()
+    try:
+        esperar_ate(lambda: logado(d) or mensagens_da_tela(d), 40)
+    except TempoEsgotado:
+        pass  # a espera de entrar() dá o erro de tempo (e o cadastro tenta de novo)
+    if "inválido" in mensagens_da_tela(d).lower():
+        sys.exit("O PJe recusou o código do autenticador: a chave guardada não vale mais (alguém configurou um "
+                 "dispositivo novo?). " + CONFIGURE_NO_ROBO)
+
+
+def entrar(d):
+    """Login no PJe: com o certificado (PJeOffice) se estiver ligado em Ajustes, senão CPF, senha e código.
+    Se a sessão ainda estiver ativa (e foi feita do jeito escolhido), só confere o painel."""
+    try:
+        if logado(d) and (not LOGIN_CERTIFICADO or entrou_com_certificado):
+            return d  # recuperando no meio do cadastro com a sessão viva: não precisa logar de novo
+        if logado(d):  # sessão de senha (ou de antes de reabrir o robô) e agora é com certificado: sai e entra de novo
+            log("Saindo do PJe para entrar com o certificado...")
+            sair_do_pje(d)
+    except ErroDoNavegador:
+        pass
+    com_certificado(d) if LOGIN_CERTIFICADO else com_senha(d)
     esperar_ate(lambda: logado(d), 40)
     if "QuadroAviso" in d.url:  # aviso novo do tribunal: o robô segue, mas mostra no Console
         titulos = [e.inner_text().strip() for e in d.query_selector_all(
@@ -1082,10 +1140,9 @@ def configurar_codigo(d, pedir_link, guardar):
     config = ler_config()
     if not (config.get("cpf") and config.get("senha")):
         sys.exit("Salve o CPF e a senha do PJe antes de configurar o código.")
-    sair = d.query_selector("a[href*='logout.seam']") if logado(d) else None
-    if sair:  # com a sessão aberta o PJe não mostra a tela do código: sai antes
+    if logado(d):  # com a sessão aberta o PJe não mostra a tela do código: sai antes
         log("Saindo do PJe para configurar o código...")
-        d.goto(urljoin(d.url, sair.get_attribute("href")))
+        sair_do_pje(d)
     tela = cpf_e_senha(d, config)
     if tela == "logado":
         sys.exit("O PJe entrou sem pedir o código de 2 fatores: não há o que configurar.")
@@ -1468,8 +1525,9 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     passo, nome_receita = esperar_ate(lambda: resultado_do_cpf(d))
     if not passo:
         raise Problema(f"O PJe não trouxe o CPF {cpf}: {nome_receita}" + (
-            " Login por senha não busca CPF novo na Receita: cadastre a parte à mão no Chrome do robô (ou entre "
-            "no PJe com o certificado) e clique em Continuar." if "certificado digital" in nome_receita else ""))
+            " Entrando com CPF e senha, o PJe não busca CPF novo na Receita. Pule este cliente, mude em Ajustes > "
+            "Acesso ao PJe para Certificado digital e mande cadastrar de novo." if "certificado digital" in nome_receita
+            and not LOGIN_CERTIFICADO else ""))
     if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):
         if not mesma_pessoa(nome_receita, nome):
             raise Problema(f"O CPF {cpf} é de '{nome_receita}', mas o documento diz '{nome}'. Parei sem vincular.")
@@ -1656,11 +1714,15 @@ ESPERA_ASSINATURA = 180  # s: o PJeOffice pode pedir a senha do certificado A1 n
 PJEOFFICE_FORA = "[id='mpPJeOfficeIndisponivelContainer']"  # janela do PJe "O aplicativo PJeOffice não está disponível!"
 
 
-def assinar(d, refazendo=False, cliente=""):
+def assinar(d, total, cliente=""):
     """Clica em 'Assinar documento(s)' (aba Incluir petições) e espera o PJeOffice deste computador assinar com o
-    certificado A1. NÃO protocola: protocolar continua com o advogado."""
-    if refazendo:  # rascunho reaberto: volta para a aba dos documentos
-        clicar(d, "[id='novoAnexo_lbl']")
+    certificado A1. NÃO protocola: protocolar continua com o advogado.
+    Só assina com os `total` documentos da pasta no rascunho: a etapa 6 pode ter sido "continuada" pela metade."""
+    ja = documentos_no_rascunho(d)
+    if ja != total:
+        raise Problema(f"O rascunho tem {ja} de {total} documentos da pasta: não assino pela metade. Anexe o que "
+                       "falta na aba Incluir petições e clique em Repetir (ou assine à mão e clique em Continuar).")
+    clicar(d, "[id='novoAnexo_lbl']")  # a contagem fica na aba Protocolar inicial: volta para a dos documentos
     try:
         esperar_ate(lambda: assinar_liberado(d))
     except TempoEsgotado:
@@ -1823,7 +1885,7 @@ ETAPAS = [  # (nome, função(driver, cliente, refazendo))
     ("Características", lambda d, c, r: caracteristicas(d, c["dados"])),
     ("Petições e documentos", lambda d, c, r: documentos(d, c["inicial"], c["anexos"], r)),
 ]
-ETAPA_ASSINATURA = ("Assinatura", lambda d, c, r: assinar(d, r, os.path.basename(c["pasta"])))
+ETAPA_ASSINATURA = ("Assinatura", lambda d, c, r: assinar(d, 1 + len(c["anexos"]), os.path.basename(c["pasta"])))
 
 
 def etapas_do_cadastro():

@@ -266,7 +266,7 @@ def test_pasta_sem_docx_funciona_so_com_a_inicial():
 
 def test_personalizacao_do_escritorio():
     """escritorio.json (gravado pela interface web) troca dicionário, padrão, prefixo/tipo dos anexos e rótulos do .docx."""
-    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "LOGIN_CERTIFICADO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
     antes = {n: getattr(robo, n) for n in nomes}
     pasta = tempfile.mkdtemp()
     arquivo = os.path.join(pasta, "escritorio.json")
@@ -447,9 +447,10 @@ def test_parte_orgao_publico_pelo_cnpj():
     assert acoes[-1] == ("vincular", "input[id$=':btnInserirOrgPub']", "gridPartesPoloPassivoList", "03.507.415/0001-44")
 
 
-def rodar_assinatura(depois_do_clique):
-    """assinar() com o PJe trocado: depois do clique, a página fica como `depois_do_clique` diz
-    ('sumiu': o botão some; 'sem PJeOffice': o PJe mostra a janela do PJeOffice indisponível)."""
+def rodar_assinatura(depois_do_clique, no_rascunho=20):
+    """assinar() de 20 documentos com o PJe trocado: depois do clique, a página fica como `depois_do_clique` diz
+    ('sumiu': o botão some; 'sem PJeOffice': o PJe mostra a janela do PJeOffice indisponível).
+    `no_rascunho` = quantos documentos o PJe mostra na aba Protocolar inicial."""
     clicou = []
     botao, janela = mock.Mock(), mock.Mock()
     botao.is_visible.return_value = janela.is_visible.return_value = True
@@ -462,10 +463,11 @@ def rodar_assinatura(depois_do_clique):
     d = mock.Mock(query_selector=achar)
     with mock.patch.multiple(robo, assinar_liberado=lambda d: True, clicar=lambda d, s: clicou.append(s),
                              valor=lambda e: "Assinar documento(s)", aguardar=lambda d: None,
+                             documentos_no_rascunho=lambda d: no_rascunho,
                              guardar_tela=lambda *a: None, log=lambda *a: None), \
          mock.patch.object(robo.time, "sleep", lambda s: None):
         try:
-            robo.assinar(d, cliente="Fulana")
+            robo.assinar(d, 20, cliente="Fulana")
             return clicou, None
         except robo.Problema as e:
             return clicou, e
@@ -473,9 +475,16 @@ def rodar_assinatura(depois_do_clique):
 
 def test_assinar_clica_e_espera_o_pjeoffice():
     clicou, problema = rodar_assinatura("sumiu")
-    assert clicou == ["#btn-assinador"] and problema is None
+    assert clicou == ["[id='novoAnexo_lbl']", "#btn-assinador"] and problema is None
     clicou, problema = rodar_assinatura("sem PJeOffice")
-    assert clicou == ["#btn-assinador"] and "PJeOffice não está aberto" in str(problema)
+    assert clicou[-1] == "#btn-assinador" and "PJeOffice não está aberto" in str(problema)
+
+
+def test_nao_assina_se_falta_documento_no_rascunho():
+    # caso Flanca: subiu até o DOC 15 (16 de 20), a etapa 6 foi "continuada" e o robô assinou assim mesmo
+    clicou, problema = rodar_assinatura("sumiu", no_rascunho=16)
+    assert "#btn-assinador" not in clicou
+    assert "16 de 20" in str(problema)
 
 
 def test_assinatura_so_entra_nas_etapas_quando_ligada():
@@ -676,9 +685,69 @@ def test_pessoa_fisica_segue_quando_o_pje_pula_para_o_2o_passo_e_para_no_aviso()
     assert isinstance(tentar((2, "TATIANE ALCANTARA")), Passou)
     assert not any("btnConfirmarCadastro" in s for s in clicados)  # no 2º passo não tem o Confirmar
     erro = tentar((0, "... Funcionalidade permitida apenas para usuários com certificado digital."))
-    assert type(erro) is robo.Problema and "018.422.791-73" in str(erro) and "à mão" in str(erro)
+    assert type(erro) is robo.Problema and "018.422.791-73" in str(erro) and "Certificado digital" in str(erro)
     outro = tentar((0, "CPF inválido."))
-    assert type(outro) is robo.Problema and "CPF inválido." in str(outro) and "à mão" not in str(outro)
+    assert type(outro) is robo.Problema and "CPF inválido." in str(outro) and "Certificado digital" not in str(outro)
+    with mock.patch.object(robo, "LOGIN_CERTIFICADO", True):  # já entra com certificado: não manda trocar
+        erro = tentar((0, "... Funcionalidade permitida apenas para usuários com certificado digital."))
+        assert "Certificado digital" not in str(erro)
+
+
+class LoginComCertificado:
+    """Tela de login do PJe de mentira: o botão CERTIFICADO DIGITAL faz o que ao_clicar mandar (entrar ou dar alerta)."""
+    def __init__(self, ao_clicar, logado=False):
+        self.ao_clicar, self.logado, self.idas, self.url, self.codigo = ao_clicar, logado, [], "painel", False
+
+    def goto(self, url):
+        self.idas.append(url)
+
+    def query_selector(self, seletor):
+        if seletor == "#kc-pje-office":
+            return None if self.logado else object()
+        if seletor == "#otp":
+            return object() if self.codigo else None
+        return object() if self.logado and ("logout" in seletor or "tabConsulta" in seletor) else None
+
+    def query_selector_all(self, seletor):
+        return []
+
+
+def test_login_com_certificado():
+    def entrar(tela, entrou_antes=False):
+        saidas = []
+
+        def sair(d):
+            saidas.append(1)
+            d.logado = False
+        def codigo(d, config):
+            d.codigo, d.logado = False, True
+        with mock.patch.multiple(robo, LOGIN_CERTIFICADO=True, entrou_com_certificado=entrou_antes, sair_do_pje=sair,
+                                 digitar_codigo=codigo,
+                                 clicar=lambda d, s: d.ao_clicar(d), ler_config=lambda: {}, ESPERA_CERTIFICADO=1):
+            try:
+                robo.entrar(tela)
+                return "entrou", robo.entrou_com_certificado, saidas
+            except SystemExit as e:
+                return str(e), robo.entrou_com_certificado, saidas
+
+    def entra(d):
+        d.logado = True
+    # sem CPF nem senha guardados: entra pelo PJeOffice
+    assert entrar(LoginComCertificado(entra)) == ("entrou", True, [])
+    # depois do certificado o PJe pede o código de 6 números: o robô digita e entra
+    def pede_codigo(d):
+        d.codigo = True
+    assert entrar(LoginComCertificado(pede_codigo)) == ("entrou", True, [])
+    # PJeOffice fechado: a página só dá um alerta
+    msg, _, _ = entrar(LoginComCertificado(lambda d: robo.alertas.append("Não foi possível encontrar o PJe Office.")))
+    assert "PJeOffice não está aberto" in msg and "CPF, senha e código" in msg
+    msg, _, _ = entrar(LoginComCertificado(lambda d: None))  # PJeOffice esperando alguém na janela dele
+    assert "não respondeu" in msg
+    # sessão aberta com senha (não busca CPF novo na Receita): sai e entra com o certificado
+    assert entrar(LoginComCertificado(entra, logado=True)) == ("entrou", True, [1])
+    # sessão já feita com o certificado: segue sem sair nem abrir o login
+    tela = LoginComCertificado(entra, logado=True)
+    assert entrar(tela, entrou_antes=True) == ("entrou", True, []) and tela.idas == []
 
 
 def test_raca_ocultada_pelo_pje_nao_trava_o_vinculo():
