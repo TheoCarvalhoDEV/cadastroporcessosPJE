@@ -1488,9 +1488,12 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     aguardar(d)
     conferir_endereco(d, nome, endereco)
     clicar(d, "[id='formInserirParteProcesso:informacoesPessoaisRichTab_lbl']")
-    escolher(d, "select[id$=':raca']", raca or RACA_PADRAO)
-    avisos.append(f"Raça/Cor de {nome} marcada como '{raca or RACA_PADRAO}'"
-                  f"{'' if raca else ' (padrão do escritório)'}; profissão não preenchida.")
+    if d.query_selector("select[id$=':raca']"):
+        escolher(d, "select[id$=':raca']", raca or RACA_PADRAO)
+        avisos.append(f"Raça/Cor de {nome} marcada como '{raca or RACA_PADRAO}'"
+                      f"{'' if raca else ' (padrão do escritório)'}; profissão não preenchida.")
+    else:  # pessoa que o PJe já conhece: Raça/Cor aparece "ocultado", sem lista para escolher
+        avisos.append(f"Raça/Cor de {nome}: o PJe já tem (aparece 'ocultado'), o robô não mexeu; profissão não preenchida.")
     vincular(d, "input[id$=':btnInserirParteProcesso']", grid, formatar_documento(cpf))
 
 

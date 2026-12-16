@@ -681,6 +681,24 @@ def test_pessoa_fisica_segue_quando_o_pje_pula_para_o_2o_passo_e_para_no_aviso()
     assert type(outro) is robo.Problema and "CPF inválido." in str(outro) and "à mão" not in str(outro)
 
 
+def test_raca_ocultada_pelo_pje_nao_trava_o_vinculo():
+    """Pessoa que o PJe já conhece: Raça/Cor vem 'ocultado', sem a lista. O robô não espera por ela e vincula."""
+    def tentar(tem_lista):
+        feito = []
+        tela = SimpleNamespace(query_selector=lambda s: object() if tem_lista and "raca" in s else None)
+        with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=lambda d, s: None, aguardar=lambda d: None,
+                                 lista=lambda d, s: SimpleNamespace(evaluate=lambda js: None),
+                                 conferir_endereco=lambda *a: None, resultado_do_cpf=lambda d: (2, "ERISON MARCHI"),
+                                 escolher=lambda d, s, t: feito.append(t),
+                                 vincular=lambda d, b, g, n: feito.append("vinculou"), avisos=[]):
+            robo.pessoa_fisica(tela, "ERISON MARCHI", "939.118.581-91", "grid")
+            return feito, robo.avisos[:]
+    feito, avisos = tentar(False)
+    assert feito == ["vinculou"] and any("ocultado" in a for a in avisos)
+    feito, _ = tentar(True)
+    assert feito == [robo.RACA_PADRAO, "vinculou"]
+
+
 def test_pular_cliente():
     resultado, _, _ = rodar(seis(e4=etapa(robo.Problema("CPF de outra pessoa"))), respostas=["pular"])
     assert isinstance(resultado, SystemExit) and "CPF de outra pessoa" in str(resultado)
