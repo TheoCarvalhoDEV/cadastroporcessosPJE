@@ -1465,7 +1465,11 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     escritório), e vincula."""
     digitar(d, "input[id$=':preCadastroPessoaFisica_nrCPF']", cpf)
     clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
-    nome_receita = valor(visivel(d, "input[id$=':dsNomeCivil']"))
+    passo, nome_receita = esperar_ate(lambda: resultado_do_cpf(d))
+    if not passo:
+        raise Problema(f"O PJe não trouxe o CPF {cpf}: {nome_receita}" + (
+            " Login por senha não busca CPF novo na Receita: cadastre a parte à mão no Chrome do robô (ou entre "
+            "no PJe com o certificado) e clique em Continuar." if "certificado digital" in nome_receita else ""))
     if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):
         if not mesma_pessoa(nome_receita, nome):
             raise Problema(f"O CPF {cpf} é de '{nome_receita}', mas o documento diz '{nome}'. Parei sem vincular.")
@@ -1476,7 +1480,8 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
         avisos.append(f"Nome na Receita '{nome_receita.strip()}' e no documento '{nome}': você confirmou que é a "
                       "mesma pessoa; vinculado com o nome da Receita.")
     nome = nome_receita.strip()  # daqui em diante, o nome como a Receita escreve
-    clicar(d, "input[id$=':btnConfirmarCadastro']")
+    if passo == 1:  # pessoa já cadastrada no PJe: ele pula direto para o 2º passo
+        clicar(d, "input[id$=':btnConfirmarCadastro']")
     # 2º passo: o tipo aparece preenchido, mas o servidor só registra com um 'change'. Isso zera a Raça/Cor,
     # então tem que vir antes dela.
     lista(d, "select[id$=':tpParteAlteracao']").evaluate("e => e.dispatchEvent(new Event('change'))")
@@ -1487,6 +1492,19 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     avisos.append(f"Raça/Cor de {nome} marcada como '{raca or RACA_PADRAO}'"
                   f"{'' if raca else ' (padrão do escritório)'}; profissão não preenchida.")
     vincular(d, "input[id$=':btnInserirParteProcesso']", grid, formatar_documento(cpf))
+
+
+def resultado_do_cpf(d):
+    """O que o PJe mostrou depois de Pesquisar o CPF: (1, nome) no 1º passo (o campo do nome civil muda de id),
+    (2, nome) quando abre direto o 2º passo, (0, aviso) com mensagem de erro; nada ainda: None."""
+    for passo, seletor in ((1, "input[id$=':dsNomeCivil'], input[id$=':nomeCivil']"),
+                           (2, "input[id$=':nomeDecoration:nome']")):
+        campo = next((e for e in d.query_selector_all(seletor) if e.is_visible()), None)
+        if campo and valor(campo).strip():
+            return passo, valor(campo)
+    # a caixa de mensagem some sozinha em 4 s: lê o texto mesmo escondida (o PJe a redesenha a cada pesquisa)
+    aviso = " | ".join(t for t in (" ".join(e.text_content().split()) for e in d.query_selector_all(".rich-messages")) if t)
+    return (0, aviso) if aviso else None
 
 
 def enderecos_da_parte(d):

@@ -608,8 +608,8 @@ def test_pessoa_fisica_pergunta_so_quando_falta_ou_sobra_um_nome():
         def clicar(d, seletor):
             if "btnConfirmarCadastro" in seletor:
                 raise Passou()  # passou da conferência do nome
-        with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=clicar, visivel=lambda d, s: None,
-                                 valor=lambda e: receita, NOMES_CONFIRMADOS=set(confirmados)):
+        with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=clicar,
+                                 resultado_do_cpf=lambda d: (1, receita), NOMES_CONFIRMADOS=set(confirmados)):
             try:
                 robo.pessoa_fisica(None, documento, "881.353.731-04", "grid")
             except Exception as e:
@@ -620,6 +620,65 @@ def test_pessoa_fisica_pergunta_so_quando_falta_ou_sobra_um_nome():
     assert isinstance(tentar("KARLA SILVA OLIVEIRA", "KARLA SILVA OLIVEIRA"), Passou)  # igual: nem pergunta
     outro = tentar("MARIA SOUZA", "KARLA SILVA")  # outra pessoa: para como antes, sem a pergunta
     assert type(outro) is robo.Problema and "Parei sem vincular" in str(outro)
+
+
+class CampoFalso:
+    def __init__(self, texto, visivel=True):
+        self.texto, self.visivel = texto, visivel
+
+    def is_visible(self):
+        return self.visivel
+
+    def evaluate(self, js):
+        return self.texto
+
+    def text_content(self):
+        return self.texto
+
+
+class TelaDoCpf:
+    """Modal 'Associar parte' depois de Pesquisar o CPF: {seletor que o robô procura: [campos]}."""
+    def __init__(self, **campos):
+        self.campos = campos
+
+    def query_selector_all(self, seletor):
+        chave = ("nome1" if "nomeCivil" in seletor else "nome2" if "nomeDecoration" in seletor
+                 else "aviso" if seletor == ".rich-messages" else None)
+        return self.campos.get(chave, [])
+
+
+def test_resultado_do_cpf_reconhece_as_tres_telas_do_pje():
+    # 1º passo (dsNomeCivil ou nomeCivil, conforme a tela), 2º passo direto (pessoa já no PJe), aviso de erro
+    assert robo.resultado_do_cpf(TelaDoCpf(nome1=[CampoFalso("MARIA DA SILVA")])) == (1, "MARIA DA SILVA")
+    assert robo.resultado_do_cpf(TelaDoCpf(nome2=[CampoFalso("TATIANE ALCANTARA")])) == (2, "TATIANE ALCANTARA")
+    receita = "Não foi possível recuperar os dados ... Funcionalidade permitida apenas para usuários com certificado digital."
+    # o aviso some da tela em 4 s: vale mesmo escondido
+    assert robo.resultado_do_cpf(TelaDoCpf(aviso=[CampoFalso(""), CampoFalso(receita, False)])) == (0, receita)
+    # carregando: campo vazio, campo escondido, caixa de aviso vazia -> ainda não
+    assert robo.resultado_do_cpf(TelaDoCpf(nome1=[CampoFalso("")], nome2=[CampoFalso("X", False)],
+                                           aviso=[CampoFalso(" ")])) is None
+
+
+def test_pessoa_fisica_segue_quando_o_pje_pula_para_o_2o_passo_e_para_no_aviso():
+    class Passou(Exception):
+        pass
+    clicados = []
+
+    def tentar(resultado):
+        def lista(d, seletor):
+            raise Passou()  # chegou no 2º passo
+        with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=lambda d, s: clicados.append(s), lista=lista,
+                                 resultado_do_cpf=lambda d: resultado, NOMES_CONFIRMADOS=set()):
+            try:
+                robo.pessoa_fisica(None, "TATIANE ALCANTARA", "018.422.791-73", "grid")
+            except Exception as e:
+                return e
+    assert isinstance(tentar((2, "TATIANE ALCANTARA")), Passou)
+    assert not any("btnConfirmarCadastro" in s for s in clicados)  # no 2º passo não tem o Confirmar
+    erro = tentar((0, "... Funcionalidade permitida apenas para usuários com certificado digital."))
+    assert type(erro) is robo.Problema and "018.422.791-73" in str(erro) and "à mão" in str(erro)
+    outro = tentar((0, "CPF inválido."))
+    assert type(outro) is robo.Problema and "CPF inválido." in str(outro) and "à mão" not in str(outro)
 
 
 def test_pular_cliente():
