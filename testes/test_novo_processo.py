@@ -169,6 +169,17 @@ def test_cnpj_do_reu_vem_da_peca_e_o_conhecido_so_quando_ela_nao_traz():
             assert d["cnpj"] is None and "usar sempre" in motivos["cnpj"]
 
 
+def test_padrao_marcado_sempre_vale_mais_que_a_inicial():
+    padrao = {"jurisdição": "CUIABÁ CÍVEL", "matéria": "DIREITO CIVIL", "assunto principal": "1 - Outro"}
+    with mock.patch.object(robo, "PADRAO", padrao):
+        d, _ = robo.identificar(TEXTO_INICIAL, "X.pdf")  # sem marcar: a inicial e o dicionário valem mais
+        assert d["matéria"] == "DIREITO PROCESSUAL CIVIL E DO TRABALHO" and d["assunto principal"].startswith("9517")
+        with mock.patch.object(robo, "PADRAO_SEMPRE", {"matéria", "assunto principal"}):  # Ajustes: "Usar este"
+            d, motivos = robo.identificar(TEXTO_INICIAL, "X.pdf")
+            assert d["matéria"] == "DIREITO CIVIL" and d["assunto principal"] == "1 - Outro"
+            assert "usar sempre" in motivos["matéria"] and "usar sempre" not in motivos.get("jurisdição", "")
+
+
 def test_mesma_pessoa_com_sobrenome_a_mais_ou_a_menos():
     # o caso de 16/12/2026: a Receita sem o sobrenome do casamento que a petição ainda usa
     assert robo.mesma_pessoa("VANDERLEIA GONCALVES SANTANA", "VANDERLEIA GONÇALVES SANTANA FURLANI")
@@ -266,7 +277,7 @@ def test_pasta_sem_docx_funciona_so_com_a_inicial():
 
 def test_personalizacao_do_escritorio():
     """escritorio.json (gravado pela interface web) troca dicionário, padrão, prefixo/tipo dos anexos e rótulos do .docx."""
-    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "LOGIN_CERTIFICADO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+    nomes = ("DICIONARIO", "PADRAO", "PADRAO_SEMPRE", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "LOGIN_CERTIFICADO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
     antes = {n: getattr(robo, n) for n in nomes}
     pasta = tempfile.mkdtemp()
     arquivo = os.path.join(pasta, "escritorio.json")

@@ -2440,7 +2440,7 @@ function cfgAvancado() {
           ["campo", "Campo do robô", { opcoes: cfg.campos.map(([c, n]) => [c, `${n} (${c})`]) }]],
           { tipo: "Rótulo", mostrar: r => [r.rotulo, nomeCampo(r.campo)], textoNovo: "Adicionar rótulo", vazio: "Nenhum rótulo: o robô usa os nomes que já entende." }))),
     bloco("Quando a inicial não diz", "Matéria, jurisdição, competência, classe e raça/cor que o robô usa como padrão",
-      Object.values(cfg.padrao).some(Boolean) ? "Com padrão" : "Tudo pela inicial", cfgPadrao),
+      (cfg.padrao_sempre || []).some(c => cfg.padrao[c]) ? "Padrão acima da inicial" : Object.values(cfg.padrao).some(Boolean) ? "Com padrão" : "Tudo pela inicial", cfgPadrao),
     bloco("Quem manda em cada campo", "Quando duas fontes discordam, vale a de cima", "4 fontes", cfgOrdem),
     cfg.servidor ? null : bloco("Assinar os documentos no fim", "Depois de anexar tudo, o robô clica em Assinar e o PJeOffice deste computador assina com o certificado",
       cfg.assinar_no_fim ? "Assina" : "Não assina", () => [
@@ -2740,7 +2740,7 @@ function siglaDe(nome) {
 function cfgOrdem() {
   return [h("p", { class: "t-sm t-2" }, "Quando duas fontes discordam, vale a de cima."),
     h("ol", { class: "col ordem" }, [["Correção na ficha", "O que você mudou na tela do cliente"], ["Documento .docx", "O cadastro que acompanha a pasta"],
-      ["Inicial + regras de assunto", "O que o robô lê e as regras acima"], ["Padrão do escritório", "Só quando nada acima respondeu"]].map(([t, d], i) =>
+      ["Inicial + regras de assunto", "O que o robô lê e as regras acima"], ["Padrão do escritório", "Só quando nada acima respondeu; o marcado “Usar este” vale antes da inicial"]].map(([t, d], i) =>
         h("li", { class: "row g-12 a-ini" }, h("span", { class: "st-i" + (i ? "" : " agora"), "aria-hidden": "true" }, String(i + 1)),
           h("span", { class: "col g-0" }, h("span", { class: "b" }, t), h("span", { class: "t-sm t-2" }, d)))))];
 }
@@ -2916,10 +2916,16 @@ function cfgPadrao() {
   sel.j = lista("jurisdição", jurisdicoesDe(p["matéria"]));
   sel.c = lista("competência", competenciasDe(p["matéria"], p["jurisdição"]));
   sel.k = lista("classe judicial", classesDe(p["matéria"], p["competência"]));
-  return [h("p", { class: "t-sm t-2" }, "O que o robô usa quando a petição inicial não diz. Deixe em “Identificar pela inicial” o que muda de um processo para outro. O que estiver na inicial ou no .docx vale mais que o padrão, e tudo pode ser trocado na ficha de cada cliente."),
-    h("div", { class: "grade-2" }, campo("Matéria", sel.m), campo("Jurisdição", sel.j), campo("Competência", sel.c), campo("Classe judicial", sel.k)),
-    campo("Assunto principal", h("input", { class: "in", value: p["assunto principal"] || "", placeholder: "Identificar pelas regras de assunto",
-      oninput: ev => { p["assunto principal"] = ev.target.value; mudou(); } }), "Código e nome, ex.: 10158 - FGTS"),
+  // marcado: o padrão vale mesmo que a inicial (ou a regra de assunto) diga outro; o .docx e a ficha continuam valendo mais
+  const comSempre = (chave, el) => h("div", { class: "col g-6" }, el,
+    h("label", { class: "row t-xs marcar" }, h("input", { type: "checkbox", checked: (cfg.padrao_sempre || []).includes(chave),
+      onchange: ev => { const s = (cfg.padrao_sempre || []).filter(c => c !== chave); cfg.padrao_sempre = ev.target.checked ? [...s, chave] : s; mudou(); } }),
+      "Usar este, mesmo que a inicial diga outro"));
+  return [h("p", { class: "t-sm t-2" }, "O que o robô usa quando a petição inicial não diz. Deixe em “Identificar pela inicial” o que muda de um processo para outro. Normalmente o que estiver na inicial vale mais que o padrão; marque “Usar este” para o padrão valer mesmo assim. O .docx e a ficha de cada cliente continuam podendo trocar tudo."),
+    h("div", { class: "grade-2" }, comSempre("matéria", campo("Matéria", sel.m)), comSempre("jurisdição", campo("Jurisdição", sel.j)),
+      comSempre("competência", campo("Competência", sel.c)), comSempre("classe judicial", campo("Classe judicial", sel.k))),
+    comSempre("assunto principal", campo("Assunto principal", h("input", { class: "in", value: p["assunto principal"] || "", placeholder: "Identificar pelas regras de assunto",
+      oninput: ev => { p["assunto principal"] = ev.target.value; mudou(); } }), "Código e nome, ex.: 10158 - FGTS")),
     campo("Raça/cor quando a ficha não diz", ligado("raca_padrao"), "O PJe exige este campo para pessoa física.")];
 }
 
@@ -3449,7 +3455,8 @@ async function salvarConfig() {
     cnpj_sempre: partes.filter(p => p.nome.trim() && p.quando === "sempre").map(p => p.nome.trim().toUpperCase()),
     dicionario: dicionario.filter(t => t.frases.trim() || t.assunto.trim() || t.materia).map(t => ({
       frases: t.frases.split(";").map(f => f.trim()).filter(Boolean), assunto: t.assunto.trim(), materia: t.materia })),
-    padrao: Object.fromEntries(Object.entries(cfg.padrao).filter(([, v]) => v)), pje: pjeDigitado };
+    padrao: Object.fromEntries(Object.entries(cfg.padrao).filter(([, v]) => v)),
+    padrao_sempre: (cfg.padrao_sempre || []).filter(c => cfg.padrao[c]), pje: pjeDigitado };
   await api("/api/escritorio", corpo);
   await carregarEscritorio();
 }

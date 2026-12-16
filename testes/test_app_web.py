@@ -12,7 +12,7 @@ import novo_processo as robo
 
 robo.ARQUIVO_HISTORICO = os.path.join(tempfile.mkdtemp(), "historico.jsonl")  # o relatório de verdade não recebe testes
 
-GLOBAIS = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "LOGIN_CERTIFICADO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+GLOBAIS = ("DICIONARIO", "PADRAO", "PADRAO_SEMPRE", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "LOGIN_CERTIFICADO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
 
 
 def test_configuracao_e_correcao():
@@ -65,6 +65,10 @@ def test_configuracao_e_correcao():
             r = web.post("/api/escritorio", json={**corpo, "partes_conhecidas": estado, "cnpj_sempre": list(estado), "pje": {}})
             assert r.status_code == 200 and robo.CNPJ_SEMPRE == set(estado)
             assert web.get("/api/escritorio").get_json()["cnpj_sempre"] == list(estado)
+            r = web.post("/api/escritorio", json={**corpo, "padrao_sempre": ["matéria"], "pje": {}})  # matéria sem valor
+            assert r.status_code == 400 and "padrão" in r.get_json()["erro"]
+            assert web.post("/api/escritorio", json={**corpo, "padrao_sempre": ["jurisdição"], "pje": {}}).status_code == 200
+            assert robo.PADRAO_SEMPRE == {"jurisdição"} and web.get("/api/escritorio").get_json()["padrao_sempre"] == ["jurisdição"]
             assert web.post("/api/escritorio", json={**corpo, "assinar_no_fim": True, "login_certificado": True, "pje": {}}).status_code == 200
             assert robo.LOGIN_CERTIFICADO and web.get("/api/escritorio").get_json()["login_certificado"] is True
             assert robo.ASSINAR and web.get("/api/escritorio").get_json()["assinar_no_fim"] is True

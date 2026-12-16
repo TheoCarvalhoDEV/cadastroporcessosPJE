@@ -61,6 +61,7 @@ DICIONARIO = [
      "materia": "DIREITO PROCESSUAL CIVIL E DO TRABALHO"},
 ]
 PADRAO = {}  # {campo: valor} usado quando a inicial e o dicionário não dizem (ex.: {"matéria": "DIREITO CIVIL"})
+PADRAO_SEMPRE = set()  # campos do PADRAO marcados em Ajustes para valer mesmo que a inicial (ou o dicionário) diga outro
 # campos deduzidos (palpite, não leitura): se o .docx disser outra coisa, vale o .docx sem parar
 REGRAS = ("jurisdição", "classe judicial", "assunto principal", "matéria", "competência", "tipo ativo", "tipo passivo")
 ARQUIVO_MAPA = os.path.join(SISTEMA, "mapa_pje.json")
@@ -106,7 +107,7 @@ ARQUIVO_HISTORICO = os.path.join(DADOS, "historico.jsonl")  # um acontecimento p
 def carregar_escritorio():
     """Personalização do escritório (escritorio.json, gravado pela interface web) por cima dos padrões acima.
     Sem o arquivo, valem os padrões. Devolve o que foi lido ({} sem arquivo)."""
-    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, CNPJ_SEMPRE, ASSINAR, LOGIN_CERTIFICADO, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
+    global DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE, ASSINAR, LOGIN_CERTIFICADO, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
     if not os.path.exists(ARQUIVO_ESCRITORIO):
         return {}
     with open(ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
@@ -117,6 +118,7 @@ def carregar_escritorio():
         DICIONARIO = [{"frases": a["frases"], "assunto": a.get("assunto", ""), "materia": a.get("materia", "")}
                       for a in e["acoes"] if a.get("frases")]
     PADRAO = {k: v for k, v in e.get("padrao", PADRAO).items() if v}
+    PADRAO_SEMPRE = set(e.get("padrao_sempre", [])) & set(PADRAO)
     CNPJ_CONHECIDO = {k.upper().strip(): re.sub(r"\D", "", v) for k, v in e.get("partes_conhecidas", CNPJ_CONHECIDO).items()}
     CNPJ_SEMPRE = {k.upper().strip() for k in e.get("cnpj_sempre", [])} & set(CNPJ_CONHECIDO)
     RACA_PADRAO = e.get("raca_padrao") or RACA_PADRAO
@@ -497,6 +499,9 @@ def identificar(texto, nome_arquivo):
 
     # jurisdição -> competência -> classe, entre as opções do PJe; o que não der para identificar, o padrão do escritório
     def ou_padrao(campo, valor, motivo):
+        if campo in PADRAO_SEMPRE and PADRAO.get(campo):  # Ajustes: o padrão vale mesmo que a inicial diga outro
+            motivos[campo] = "padrão do escritório, marcado para usar sempre"
+            return PADRAO[campo]
         if valor:
             motivos[campo] = motivo
             return valor
@@ -523,11 +528,11 @@ def identificar(texto, nome_arquivo):
     possiveis = [m for m, v in mapa.items() if competencia in v["jurisdicoes"].get(jurisdicao, [])
                  and classe in v["classes"].get(competencia, [])]
     palpite = possiveis[0] if len(possiveis) == 1 else mais_parecida(possiveis, pistas | radicais(competencia or ""))
-    if termo:
-        motivos["assunto principal"] = motivos["matéria"] = f'dicionário: "{"; ".join(termo["frases"])}"'
-    materia = termo.get("materia") or ou_padrao("matéria", palpite, "a única do PJe com essa jurisdição, competência e classe"
-                                                if len(possiveis) == 1 else "palpite pela competência: confira")
-    assunto = termo.get("assunto") or ou_padrao("assunto principal", None, "")
+    dicio = f'dicionário: "{"; ".join(termo["frases"])}"' if termo else ""
+    materia = ou_padrao("matéria", termo.get("materia") or palpite, dicio if termo.get("materia") else
+                        "a única do PJe com essa jurisdição, competência e classe" if len(possiveis) == 1
+                        else "palpite pela competência: confira")
+    assunto = ou_padrao("assunto principal", termo.get("assunto"), dicio)
 
     # tipo da parte: pela palavra que a inicial usa; senão pela classe (juizado: requerente; cumprimento: exequente)
     papeis = (("exequente", "EXEQUENTE", "EXECUTADO"), ("requerente", "REQUERENTE", "REQUERIDO"))

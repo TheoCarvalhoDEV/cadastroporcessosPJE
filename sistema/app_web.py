@@ -351,6 +351,7 @@ def ver_escritorio():
         pausa_segundos=robo.PAUSA_SEGUNDOS, assinar_no_fim=robo.ASSINAR, login_certificado=robo.LOGIN_CERTIFICADO, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
         anexo_primeiro=robo.TIPOS_ANEXO[0], anexo_demais=robo.TIPOS_ANEXO[1], rotulos_docx=robo.ROTULOS_DOCX,
         partes_conhecidas=robo.CNPJ_CONHECIDO, cnpj_sempre=sorted(robo.CNPJ_SEMPRE),dicionario=robo.DICIONARIO, padrao=robo.PADRAO,
+        padrao_sempre=sorted(robo.PADRAO_SEMPRE),
         campos=CAMPOS, pessoas=list(robo.PESSOAS),
         pje={"cpf": pje.get("cpf", ""), "tem_senha": bool(pje.get("senha")), "tem_totp": bool(pje.get("totp_key"))})
 
@@ -384,6 +385,9 @@ def salvar_escritorio():
     sempre = novo.get("cnpj_sempre", [])
     if not isinstance(sempre, list) or any(n not in novo.get("partes_conhecidas", {}) for n in sempre):
         erros.append("réu marcado para usar sempre o CNPJ precisa estar nos réus conhecidos")
+    sempre = novo.get("padrao_sempre", [])
+    if not isinstance(sempre, list) or any(not novo.get("padrao", {}).get(c) for c in sempre):
+        erros.append("campo marcado para usar sempre o padrão precisa ter um valor escolhido")
     for t in novo.get("dicionario", []):
         if not t.get("frases"):
             erros.append(f"a linha do dicionário com o assunto '{t.get('assunto') or 'vazio'}' precisa de pelo menos uma palavra")
