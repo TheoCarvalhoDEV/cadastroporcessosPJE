@@ -1229,6 +1229,7 @@ function segundosParado() {
   }
   return pausaDesde ? (Date.now() - pausaDesde) / 1000 : 0;
 }
+const TEXTO_CODIGO_TRF1 = "O código de 6 números é o mesmo do TJMT: para configurar, troque a chave para TJMT e vá em Acesso ao PJe.";
 function desenharFaixas() {
   const p = est.pausa, cadastroVisivel = !$("#tela-cadastro").hidden;
   $("#faixa-pausa").hidden = !p || (cadastroVisivel && vista === "robo");
@@ -1242,7 +1243,13 @@ function desenharFaixas() {
     : [h("b", {}, "Sem conexão com o programa."), " Confira se ele está aberto (Abrir cadastro.bat). A página tenta de novo sozinha."]);
   $("#faixa-offline").hidden = navigator.onLine;
   // pulou o primeiro acesso sem o login do PJe: lembra aqui, sem prender a pessoa no assistente (nos Ajustes o cartão já diz)
-  $("#faixa-login").hidden = !cfg || !$("#tela-config").hidden || noTRF1() || loginPronto();  // TRF1 entra com o certificado: sem "falta o login"
+  // TRF1 entra com o certificado, mas também pede o código de 6 números (o mesmo do TJMT, configurado lá)
+  $("#faixa-login").hidden = !cfg || !$("#tela-config").hidden || (noTRF1() ? cfg.pje.tem_totp : loginPronto());
+  if (cfg) {
+    encher($("#faixa-login p"), noTRF1() ? [h("b", {}, "Falta o código de 6 números do PJe."), " " + TEXTO_CODIGO_TRF1]
+      : [h("b", {}, "Falta o login do PJe."), " Sem ele, o robô não consegue cadastrar."]);
+    $("#faixa-login-ir").hidden = noTRF1();  // o assistente configura o código do TJMT
+  }
   const mini = $("#robo-mini");
   mini.hidden = !(est.tarefa && !p && vista === "ficha" && !semConexao);
   if (!mini.hidden) {
@@ -2411,7 +2418,8 @@ function cartaoAcesso() {
   if (noTRF1()) return h("section", { class: "card card-p col g-14", "aria-labelledby": "aj-pje" },
     h("h2", { class: "h2", id: "aj-pje" }, "Acesso ao PJe"),
     h("div", { class: "row wrap g-10" }, h("span", { class: "bd bd-ok" }, ic("lock"), "Certificado digital"), h("p", { class: "grow min-220" }, TEXTO_CERTIFICADO)),
-    h("p", { class: "t-xs t-3" }, "Precisa do PJeOffice Pro aberto e do certificado instalado neste computador."));
+    h("p", { class: "t-xs t-3" }, "Precisa do PJeOffice Pro aberto e do certificado instalado neste computador."),
+    h("p", { class: "t-xs t-3" }, TEXTO_CODIGO_TRF1));
   const p = cfg.pje, cert = !!cfg.login_certificado, pronto = loginPronto();
   const falta = [!cert && !p.tem_senha && "a senha", !p.tem_totp && "o código de 6 números"].filter(Boolean);
   const testar = h("button", { class: "btn", type: "button", disabled: !cert && !(p.cpf && p.tem_senha), onclick: async () => {
@@ -2485,8 +2493,8 @@ function cfgAvancado() {
           ["cnpj", "CNPJ no PJe", { class: "in mono", inputmode: "numeric", placeholder: "00.000.000/0000-00" }],
           ["quando", "Quando usar este CNPJ", { opcoes: [["peca", "Só se a inicial não trouxer"], ["sempre", "Sempre, mesmo que a inicial traga outro"]] }]],
           { tipo: "Réu", mostrar: r => [r.nome, (formatarDoc(r.cnpj) || r.cnpj) + (r.quando === "sempre" ? " (sempre)" : "")], textoNovo: "Adicionar réu", vazio: "Nenhum réu conhecido ainda." })),
-      noTRF1() ? grupoDeRegras("Órgãos públicos", "Réus que o PJe acha só pelo nome, sem CNPJ (INSS, União...). Quando o nome na inicial tem a primeira parte, o robô pesquisa pela segunda. Maiúscula e acento não importam.",
-        listaDeRegras(orgaos, [["nome", "Nome na inicial", { placeholder: "ex.: INSS" }], ["busca", "Nome que o robô pesquisa no PJe", { placeholder: "ex.: INSTITUTO NACIONAL SEGURO SOCIAL" }]],
+      noTRF1() ? grupoDeRegras("Órgãos públicos", "Réus que o PJe acha pelo nome (INSS, União...): o robô pesquisa pelo nome e escolhe a linha do CNPJ da inicial. Quando o nome na inicial tem a primeira parte, o robô pesquisa pela segunda. Maiúscula e acento não importam.",
+        listaDeRegras(orgaos, [["nome", "Nome na inicial", { placeholder: "ex.: INSS" }], ["busca", "Nome que o robô pesquisa no PJe", { placeholder: "ex.: INSTITUTO NACIONAL DO SEGURO SOCIAL" }]],
           { tipo: "Órgão", mostrar: r => [r.nome, r.busca], textoNovo: "Adicionar órgão", vazio: "Nenhum órgão público ainda." })) : null,
       grupoDeRegras("Rótulos da ficha .docx", "Quando o modelo do escritório chama um campo por outro nome. O robô lê as linhas “Rótulo: valor” e as tabelas de duas colunas.",
         listaDeRegras(rotulos, [["rotulo", "Rótulo no documento", { placeholder: "ex.: Nome do Autor" }],
