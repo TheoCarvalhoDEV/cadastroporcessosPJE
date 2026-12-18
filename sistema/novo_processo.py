@@ -1791,7 +1791,7 @@ def conferir_endereco(d, nome, endereco=""):
     """Aba ENDEREÇOS da parte: precisa ter endereço cadastrado. Usa o que já está lá
     (não clicar em 'Usar no processo': já vem marcado e clicar desmarca/dá erro). Sem nenhum, cadastra o da inicial."""
     clicar(d, "[id='formInserirParteProcesso:enderecoUsuario_lbl']")
-    enderecos = enderecos_da_parte(d)
+    enderecos = enderecos_da_parte(d) or pesquisar_endereco(d, nome, endereco)
     if not enderecos:
         cadastrar_endereco(d, nome, endereco)
         enderecos = enderecos_da_parte(d)
@@ -1812,6 +1812,29 @@ def usar_endereco_no_processo(d):
         log("    marcar: Usar no processo")
         caixa.click()
         aguardar(d)
+
+
+def pesquisar_endereco(d, nome, endereco):
+    """TRF1: parte sem endereço -> aba 'Pesquisar endereço', digita o CEP da inicial e PESQUISAR; o que o PJe acha
+    aparece na lista de endereços da parte. Não achou: volta para 'Adicionar endereço' (o cadastro normal)."""
+    partes = partes_do_endereco(endereco)
+    if not (TRIBUNAL["pesquisar_endereco"] and partes):
+        return []
+    log(f"  {nome} sem endereço na lista: pesquisando o CEP {partes['cep']}.")
+    clicar(d, "[id$=':cadastroPartePessoaEnderecotabPanelPesquisarEndereco_lbl']")
+    cep = visivel(d, "input[id$=':cadastroPartePessoaEnderecopesquisarEnderecoCep']")
+    destacar(cep)
+    cep.fill("")
+    cep.focus()
+    d.keyboard.type(partes["cep"], delay=100)  # campo com máscara 99999-999: tecla a tecla, como no Adicionar
+    clicar(d, "[id$=':cadastroPartePessoaEnderecobtnPesquisarEndereco']")
+    try:
+        return esperar_ate(lambda: enderecos_da_parte(d), 15)
+    except TempoEsgotado:
+        # ponytail: o que a pesquisa mostra quando acha ainda não foi visto ao vivo; não achando, a pausa guarda o HTML
+        log("    a pesquisa não achou o CEP: tentando pelo Adicionar endereço")
+        clicar(d, "[id$=':cadastroPartePessoaEnderecotabPanelAdicionarEndereco_lbl']")
+        return []
 
 
 def sugestao_do_cep(d):

@@ -1835,6 +1835,31 @@ def test_trf1_marca_o_endereco_para_usar_no_processo():
     assert rodar("TJMT", marcado=False) == 0  # TJMT: clicar desmarca/dá erro, não mexe
 
 
+def test_trf1_parte_sem_endereco_pesquisa_o_cep_antes_de_cadastrar():
+    """TRF1 (18/12/2026): CEP 78251-217 dá 'Termo não encontrado' no Adicionar endereço; o certo é a aba Pesquisar."""
+    def rodar(tribunal, acha):
+        lista, cliques, digitado = [], [], []
+        d = mock.Mock(keyboard=mock.Mock(type=lambda t, delay: digitado.append(t)))
+        def clicar(d, s):
+            cliques.append(s)
+            if s.endswith("btnPesquisarEndereco']") and acha:
+                lista.append("78251-217 Rua dos Sonhos")
+        def esperar(condicao, *a):
+            return condicao() or (_ for _ in ()).throw(robo.TempoEsgotado("x"))
+        with guardando_regras(), mock.patch.multiple(robo, clicar=clicar, visivel=lambda d, s: mock.Mock(),
+                                                     destacar=lambda e: None, esperar_ate=esperar, aguardar=lambda d: None,
+                                                     enderecos_da_parte=lambda d: list(lista), saida=lambda linha: None):
+            robo.usar_tribunal(tribunal)
+            achou = robo.pesquisar_endereco(d, "Fulana", "Rua dos Sonhos, s/nº, Bairro X, Cáceres/MT, CEP 78251-217")
+        return achou, digitado, cliques
+    achou, digitado, cliques = rodar("TRF1", acha=True)
+    assert achou == ["78251-217 Rua dos Sonhos"] and digitado == ["78251-217"]
+    assert "PesquisarEndereco_lbl" in cliques[0]
+    achou, _, cliques = rodar("TRF1", acha=False)  # a pesquisa não acha: volta para Adicionar endereço
+    assert achou == [] and "AdicionarEndereco_lbl" in cliques[-1]
+    assert rodar("TJMT", acha=True) == ([], [], [])  # TJMT: não pesquisa
+
+
 def test_alerta_de_excluir_e_recusado():
     """O robô aceitava todo alerta do navegador, inclusive 'Deseja confirmar a exclusão deste documento anexo?'
     (18/12/2026, cadastro real no TRF1). Excluir nunca é com ele: recusa."""
