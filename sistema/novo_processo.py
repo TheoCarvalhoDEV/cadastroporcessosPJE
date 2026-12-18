@@ -6,6 +6,7 @@
 Uso: python novo_processo.py ["pasta da cliente"]
 Sem argumento, usa a pasta mais recente (com .docx) ao lado de "PROTOCOLAMENTO -10.04".
 """
+import copy
 import os
 import re
 import sys
@@ -65,6 +66,9 @@ DICIONARIO = [
 ]
 PADRAO = {}  # {campo: valor} usado quando a inicial e o dicionário não dizem (ex.: {"matéria": "DIREITO CIVIL"})
 PADRAO_SEMPRE = set()  # campos do PADRAO marcados em Ajustes para valer mesmo que a inicial (ou o dicionário) diga outro
+ORGAOS_PUBLICOS = {}  # nome na inicial -> nome que o robô digita na busca (TRF1: INSS, União...); ver orgao_publico()
+# regras de fábrica do TJMT: usar_tribunal("TJMT") volta a elas antes de reler o escritorio.json
+_REGRAS_DE_FABRICA = copy.deepcopy((DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE))
 # campos deduzidos (palpite, não leitura): se o .docx disser outra coisa, vale o .docx sem parar
 REGRAS = ("jurisdição", "classe judicial", "assunto principal", "matéria", "competência", "tipo ativo", "tipo passivo")
 ARQUIVO_MAPA = os.path.join(SISTEMA, "mapa_pje.json")
@@ -110,20 +114,29 @@ ARQUIVO_HISTORICO = os.path.join(DADOS, "historico.jsonl")  # um acontecimento p
 def carregar_escritorio():
     """Personalização do escritório (escritorio.json, gravado pela interface web) por cima dos padrões acima.
     Sem o arquivo, valem os padrões. Devolve o que foi lido ({} sem arquivo)."""
-    global DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE, ASSINAR, LOGIN_CERTIFICADO, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
-    if not os.path.exists(ARQUIVO_ESCRITORIO):
+    global DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE, ORGAOS_PUBLICOS, ASSINAR, LOGIN_CERTIFICADO, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
+    tjmt = TRIBUNAL["sigla"] == "TJMT"
+    if not os.path.exists(ARQUIVO_ESCRITORIO) and tjmt:
+        ORGAOS_PUBLICOS = dict(TRIBUNAL["orgaos_padrao"])
         return {}
-    with open(ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
-        e = json.load(f)
-    if "dicionario" in e:
-        DICIONARIO = [t for t in e["dicionario"] if t.get("frases")]
-    elif "acoes" in e:  # configuração de antes de 04/11/2026 (tipos de ação): as frases continuam dando assunto e matéria
+    e = {}
+    if os.path.exists(ARQUIVO_ESCRITORIO):
+        with open(ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
+            e = json.load(f)
+    # regras por tribunal: o TJMT lê da raiz (como sempre foi); os outros, de "tribunais"."<sigla>", e o que falta lá fica vazio
+    regras = e if tjmt else e.get("tribunais", {}).get(TRIBUNAL["sigla"], {})
+    if not tjmt:
+        DICIONARIO, PADRAO, CNPJ_CONHECIDO = [], {}, {}
+    if "dicionario" in regras:
+        DICIONARIO = [t for t in regras["dicionario"] if t.get("frases")]
+    elif "acoes" in regras:  # configuração de antes de 04/11/2026 (tipos de ação): as frases continuam dando assunto e matéria
         DICIONARIO = [{"frases": a["frases"], "assunto": a.get("assunto", ""), "materia": a.get("materia", "")}
-                      for a in e["acoes"] if a.get("frases")]
-    PADRAO = {k: v for k, v in e.get("padrao", PADRAO).items() if v}
-    PADRAO_SEMPRE = set(e.get("padrao_sempre", [])) & set(PADRAO)
-    CNPJ_CONHECIDO = {k.upper().strip(): re.sub(r"\D", "", v) for k, v in e.get("partes_conhecidas", CNPJ_CONHECIDO).items()}
-    CNPJ_SEMPRE = {k.upper().strip() for k in e.get("cnpj_sempre", [])} & set(CNPJ_CONHECIDO)
+                      for a in regras["acoes"] if a.get("frases")]
+    PADRAO = {k: v for k, v in regras.get("padrao", PADRAO).items() if v}
+    PADRAO_SEMPRE = set(regras.get("padrao_sempre", [])) & set(PADRAO)
+    CNPJ_CONHECIDO = {k.upper().strip(): re.sub(r"\D", "", v) for k, v in regras.get("partes_conhecidas", CNPJ_CONHECIDO).items()}
+    CNPJ_SEMPRE = {k.upper().strip() for k in regras.get("cnpj_sempre", [])} & set(CNPJ_CONHECIDO)
+    ORGAOS_PUBLICOS = dict(regras.get("orgaos_publicos", TRIBUNAL["orgaos_padrao"]))
     RACA_PADRAO = e.get("raca_padrao") or RACA_PADRAO
     PAUSA_SEGUNDOS = e.get("pausa_segundos", PAUSA_SEGUNDOS)
     ASSINAR = bool(e.get("assinar_no_fim")) and not SERVIDOR
@@ -405,9 +418,12 @@ def usar_tribunal(sigla):
     """Passa o robô para outro tribunal (endereços e mapa) e recarrega as regras do escritório. Devolve o que
     carregar_escritorio() devolver. Sigla desconhecida: ValueError."""
     global TRIBUNAL, URL_LOGIN, URL_NOVO_PROCESSO, URL_RASCUNHO, ARQUIVO_MAPA
+    global DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE
     if sigla not in tribunais.TRIBUNAIS:
         raise ValueError(f"Tribunal desconhecido: {sigla}")
     TRIBUNAL = tribunais.TRIBUNAIS[sigla]
+    # sem escritorio.json, carregar_escritorio() mantém o que está nas globais: parte sempre das de fábrica
+    DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE = copy.deepcopy(_REGRAS_DE_FABRICA)
     URL_LOGIN, URL_NOVO_PROCESSO, URL_RASCUNHO = TRIBUNAL["url_login"], TRIBUNAL["url_novo"], TRIBUNAL["url_rascunho"]
     ARQUIVO_MAPA = os.path.join(SISTEMA, TRIBUNAL["mapa"])
     mapa_pje.cache_clear()
@@ -627,13 +643,22 @@ def mesma_pessoa(nome_a, nome_b):
     return all(p in resto for p in curto)  # cada nome do curto aparece no longo, na mesma ordem
 
 
+def orgao_publico(nome):
+    """Nome de busca do órgão público da lista do tribunal (ORGAOS_PUBLICOS) a que o nome da inicial se refere, ou None."""
+    p = parecido(nome)
+    for chave, busca in ORGAOS_PUBLICOS.items():
+        if f" {parecido(chave)} " in f" {p} " or parecido(busca) in p:
+            return busca
+    return None
+
+
 def identificar_pessoa(nome, documento):
     """Tipo de pessoa pelo nome e pelo CPF/CNPJ. '' quando não dá para saber (fica pendente para escolher na tela)."""
     nome_simples = comparavel("nome", nome or "")
     digitos = re.sub(r"\D", "", documento or "")
     if "MINISTERIO PUBLICO" in nome_simples:
         return "MINISTÉRIO PÚBLICO"
-    if (nome or "").upper() in CNPJ_CONHECIDO or re.match(r"(ESTADO|MUNICIPIO|UNIAO|FAZENDA PUBLICA)\b", nome_simples):
+    if (nome or "").upper() in CNPJ_CONHECIDO or orgao_publico(nome or "") or re.match(r"(ESTADO|MUNICIPIO|UNIAO|FAZENDA PUBLICA)\b", nome_simples):
         return "ÓRGÃO PÚBLICO"
     return {11: "FÍSICA", 14: "JURÍDICA"}.get(len(digitos), "")
 

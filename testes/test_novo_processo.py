@@ -1,4 +1,6 @@
 """Testes sem PJe. Rodar: python test_novo_processo.py"""
+import contextlib
+import copy
 import json
 import os
 import tempfile
@@ -1297,8 +1299,53 @@ def test_tribunal_desconhecido_da_erro():
         pass
 
 
+REGRAS_DO_ESCRITORIO = ("DICIONARIO", "PADRAO", "PADRAO_SEMPRE", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ORGAOS_PUBLICOS")
+
+
+@contextlib.contextmanager
+def guardando_regras():
+    """Devolve ao robô as regras (e o tribunal) que ele tinha, para o teste não vazar estado nos outros."""
+    antes = {n: copy.deepcopy(getattr(robo, n)) for n in REGRAS_DO_ESCRITORIO if hasattr(robo, n)}
+    try:
+        yield
+    finally:
+        robo.usar_tribunal("TJMT")
+        for n, v in antes.items():
+            setattr(robo, n, v)
+
+
+def test_regras_do_trf1_separadas_das_do_tjmt():
+    tmp = tempfile.mkdtemp()
+    arq = os.path.join(tmp, "escritorio.json")
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump({"padrao": {"jurisdição": "CUIABÁ CÍVEL"}, "partes_conhecidas": {"ESTADO DE MATO GROSSO": "03507415000144"},
+                   "tribunais": {"TRF1": {"padrao": {"matéria": "DIREITO PREVIDENCIÁRIO"}}}}, f)
+    with guardando_regras(), mock.patch.object(robo, "ARQUIVO_ESCRITORIO", arq):
+        robo.usar_tribunal("TRF1")
+        assert robo.PADRAO == {"matéria": "DIREITO PREVIDENCIÁRIO"} and robo.CNPJ_CONHECIDO == {} and robo.DICIONARIO == []
+        assert robo.ORGAOS_PUBLICOS["INSS"] == "INSTITUTO NACIONAL SEGURO SOCIAL"  # vem pronto
+        assert robo.orgao_publico("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]") == "INSTITUTO NACIONAL SEGURO SOCIAL"
+        assert robo.orgao_publico("ASSOCIAÇÃO EXEMPLO [AEA]") is None
+        assert robo.identificar_pessoa("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]", "29979036044270") == "ÓRGÃO PÚBLICO"
+        robo.usar_tribunal("TJMT")
+        assert robo.PADRAO == {"jurisdição": "CUIABÁ CÍVEL"} and "ESTADO DE MATO GROSSO" in robo.CNPJ_CONHECIDO
+        assert robo.orgao_publico("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]") is None
+
+
+def test_sem_escritorio_json_tjmt_volta_as_regras_de_fabrica():
+    falta = os.path.join(tempfile.mkdtemp(), "nao_existe.json")
+    with guardando_regras(), mock.patch.object(robo, "ARQUIVO_ESCRITORIO", falta):
+        robo.usar_tribunal("TJMT")
+        fabrica = {n: copy.deepcopy(getattr(robo, n)) for n in REGRAS_DO_ESCRITORIO}
+        assert robo.CNPJ_CONHECIDO == {"ESTADO DE MATO GROSSO": "03507415000144"} and robo.DICIONARIO
+        robo.usar_tribunal("TRF1")
+        assert robo.CNPJ_CONHECIDO == {} and robo.DICIONARIO == []
+        robo.usar_tribunal("TJMT")
+        assert {n: getattr(robo, n) for n in REGRAS_DO_ESCRITORIO} == fabrica
+
+
 if __name__ == "__main__":
-    testes = [f for n, f in sorted(globals().items()) if n.startswith("test_")]
+    testes =[f for n, f in sorted(globals().items()) if n.startswith("test_")]
     for t in testes:
         t()
         print("ok ", t.__name__)
