@@ -1791,7 +1791,7 @@ def conferir_endereco(d, nome, endereco=""):
     """Aba ENDEREÇOS da parte: precisa ter endereço cadastrado. Usa o que já está lá
     (não clicar em 'Usar no processo': já vem marcado e clicar desmarca/dá erro). Sem nenhum, cadastra o da inicial."""
     clicar(d, "[id='formInserirParteProcesso:enderecoUsuario_lbl']")
-    enderecos = enderecos_da_parte(d) or pesquisar_endereco(d, nome, endereco)
+    enderecos = enderecos_da_parte(d)
     if not enderecos:
         cadastrar_endereco(d, nome, endereco)
         enderecos = enderecos_da_parte(d)
@@ -1831,25 +1831,6 @@ def digitar_cep(d, campo, cep):
                    "e clique em Tentar de novo.")
 
 
-def pesquisar_endereco(d, nome, endereco):
-    """TRF1: parte sem endereço -> aba 'Pesquisar endereço', digita o CEP da inicial e PESQUISAR; o que o PJe acha
-    aparece na lista de endereços da parte. Não achou: volta para 'Adicionar endereço' (o cadastro normal)."""
-    partes = partes_do_endereco(endereco)
-    if not (TRIBUNAL["pesquisar_endereco"] and partes):
-        return []
-    log(f"  {nome} sem endereço na lista: pesquisando o CEP {partes['cep']}.")
-    clicar(d, "[id$=':cadastroPartePessoaEnderecotabPanelPesquisarEndereco_lbl']")
-    digitar_cep(d, visivel(d, "input[id$=':cadastroPartePessoaEnderecopesquisarEnderecoCep']"), partes["cep"])
-    clicar(d, "[id$=':cadastroPartePessoaEnderecobtnPesquisarEndereco']")
-    try:
-        return esperar_ate(lambda: enderecos_da_parte(d), 15)
-    except TempoEsgotado:
-        # ponytail: o que a pesquisa mostra quando acha ainda não foi visto ao vivo; não achando, a pausa guarda o HTML
-        log("    a pesquisa não achou o CEP: tentando pelo Adicionar endereço")
-        clicar(d, "[id$=':cadastroPartePessoaEnderecotabPanelAdicionarEndereco_lbl']")
-        return []
-
-
 def sugestao_do_cep(d):
     """A sugestão que o PJe abre ao digitar o CEP. None se ele não conhece o CEP: aí a lista mostra só
     'Termo não encontrado', que não é endereço (clicar nela travava a tela no TRF1)."""
@@ -1872,8 +1853,8 @@ def cadastrar_endereco(d, nome, endereco):
     digitar_cep(d, visivel(d, "input[id$=':cadastroPartePessoaEnderecoCEP']"), partes["cep"])
     sugestao = sugestao_do_cep(d)
     if not sugestao:
-        raise Problema(f"O PJe não achou o CEP {partes['cep']} de {nome}. Confira o CEP, cadastre o endereço no Chrome "
-                       "(no TRF1, pela aba Pesquisar endereço) e clique em Tentar de novo.")
+        raise Problema(f"O PJe não achou o CEP {partes['cep']} de {nome}. O CEP pode estar errado na inicial: "
+                       "corrija na ficha do cliente (ou cadastre o endereço no Chrome) e clique em Tentar de novo.")
     log(f"    escolher: {' '.join(sugestao.inner_text().split())}")
     sugestao.click()
     aguardar(d)
