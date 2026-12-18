@@ -367,8 +367,9 @@ def estado_ia(pasta):
 
 
 def dados_da_ia(caminho_pdf):
-    """A leitura da IA nos nomes de campo do robô, só com o que passou nas conferências."""
-    registro = leitura_ia(caminho_pdf)
+    """A leitura da IA nos nomes de campo do robô, só com o que passou nas conferências. Fora do TJMT, nada: a IA
+    não lê as pastas do TRF1 (uma leitura que veio junto com a pasta não vale)."""
+    registro = leitura_ia(caminho_pdf) if TRIBUNAL["sigla"] == "TJMT" else None
     if not registro or registro.get("erro"):
         return {}
     ia = registro.get("dados") or {}

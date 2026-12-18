@@ -660,6 +660,17 @@ def test_ia_nao_le_pastas_do_trf1():
         with mock.patch.object(robo, "IA", True), mock.patch.object(robo, "ler_com_ia", lambda *a, **k: lidas.append(a)), \
              mock.patch.object(robo, "pastas_de_clientes", lambda r: ["x"]):
             app_web.ler_pendentes_ia()
+            # nem "Na fila de leitura" na lista e na ficha, nem a leitura que já estava na pasta (vinda do TJMT)
+            with mock.patch.object(app_web, "raiz", lambda: "raiz"), mock.patch.object(robo, "estado_ia", lambda p: "pendente"), \
+                 mock.patch.object(robo, "arquivos_da_pasta", lambda p: ("", "x.pdf", [])), \
+                 mock.patch.object(robo, "preparar", lambda p: {}), \
+                 mock.patch.object(robo, "leitura_ia", lambda c: {"dados": {"autor_nome": "FULANA DE TAL"}}):
+                assert web.get("/api/clientes").get_json()["clientes"][0]["ia"] is None
+                assert app_web.leitura_para_a_ficha("x") is None and web.get("/api/escritorio").get_json()["ia"] is False
+                assert robo.dados_da_ia("x.pdf") == {}
+                web.post("/api/tribunal", json={"sigla": "TJMT"})
+                assert web.get("/api/clientes").get_json()["clientes"][0]["ia"] == "pendente"  # TJMT: como sempre
+                assert robo.dados_da_ia("x.pdf") == {"nome completo": "FULANA DE TAL"}
         assert lidas == []
     com_chave(corpo)
 

@@ -147,9 +147,14 @@ acordar_ia = threading.Event()
 TENTAR_DE_NOVO_IA = 30 * 60  # segundos depois de uma falha (cota, rede, PDF ilegível)
 
 
+def ia_ligada():
+    """A leitura pela IA só vale no TJMT: no TRF1 fica desligada, mesmo ligada no modo local."""
+    return robo.IA and robo.TRIBUNAL["sigla"] == "TJMT"
+
+
 def ler_pendentes_ia():
     """Lê com a IA as petições das pastas que ainda não têm leitura válida (uma de cada vez)."""
-    if not robo.IA or robo.TRIBUNAL["sigla"] != "TJMT":  # IA desligada no TRF1
+    if not ia_ligada():
         return
     for pasta in robo.pastas_de_clientes(raiz()):
         nome = os.path.basename(pasta)
@@ -406,7 +411,7 @@ def trocar_tribunal():
 @app.get("/api/escritorio")
 def ver_escritorio():
     pje = robo.ler_config()
-    return jsonify(servidor=robo.SERVIDOR, ia=robo.IA,
+    return jsonify(servidor=robo.SERVIDOR, ia=ia_ligada(),
         tribunal=robo.TRIBUNAL["sigla"], tribunal_nome=robo.TRIBUNAL["nome"],
         tribunais=[{"sigla": t["sigla"], "nome": t["nome"]} for t in robo.tribunais.TRIBUNAIS.values()],
         orgaos_publicos=robo.ORGAOS_PUBLICOS,
@@ -522,7 +527,7 @@ def clientes():
     lista = []
     for pasta in robo.pastas_de_clientes(raiz()):
         item = {"nome": os.path.basename(pasta), "situacao": "pronto", "problema": "", "anexos": None,
-                "ia": robo.estado_ia(pasta) if robo.IA else None}
+                "ia": robo.estado_ia(pasta) if ia_ligada() else None}
         try:  # para a lista: "Ação de Cobrança · 3 anexos"
             item["anexos"] = len(robo.arquivos_da_pasta(pasta)[2])
         except SystemExit:
@@ -617,7 +622,7 @@ def texto_da_peticao(nome):
 
 def leitura_para_a_ficha(pasta):
     """O que a IA fez nesta petição (estado, campos que preencheu, tempo ou motivo da falha)."""
-    if not robo.IA:
+    if not ia_ligada():
         return None
     inicial = robo.arquivos_da_pasta(pasta)[1]
     registro = robo.leitura_ia(inicial) or {}
