@@ -1622,9 +1622,17 @@ def test_orgao_do_trf1_passa_pagina_sem_pausa_e_avisa_a_cada_10():
             assert "Parado" in str(e)
 
 
+def test_orgao_do_trf1_compara_so_os_digitos_do_cnpj():
+    acoes, problema = rodar_orgao([[("INSS A", "29.979.036/0001-40")], [("INSS D", "29979036044270\u00a0")]],
+                                  cnpj="29.979.036/0442-70")  # a tabela sem máscara (e com espaço do HTML)
+    assert problema is None
+    assert acoes[-1] == ("vincular", robo.SEL_ORGAO_INSERIR, "gridPartesPoloPassivoList", "29.979.036/0442-70")
+
+
 def test_orgao_do_trf1_sem_cnpj_so_pega_se_for_um():
     acoes, problema = rodar_orgao([[("INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS", "29.979.036/0001-40")]], busca="INSS")
-    assert problema is None and acoes[-1] == ("vincular", robo.SEL_ORGAO_INSERIR, "gridPartesPoloPassivoList", "INSS")
+    # a grade confere pelo CNPJ da linha escolhida: refazer a etapa não vincula o mesmo órgão duas vezes
+    assert problema is None and acoes[-1] == ("vincular", robo.SEL_ORGAO_INSERIR, "gridPartesPoloPassivoList", "29.979.036/0001-40")
     assert ("seta",) not in acoes
     acoes, problema = rodar_orgao([[("UNIAO FEDERAL (FAZENDA NACIONAL)", "00.394.460/0001-41"),
                                     ("UNIÃO FEDERAL", "26.994.558/0001-23")]], busca="UNIÃO FEDERAL")

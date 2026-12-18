@@ -1629,10 +1629,10 @@ def orgao_publico_pelo_nome(d, busca, grid, cnpj=None):
         return m[1] if m else len(linhas())
 
     if cnpj:
-        achou = None
+        alvo, achou = re.sub(r"\D", "", cnpj), None  # só os dígitos: a tabela pode vir sem máscara
         for n in range(1, MAX_PAGINAS_ORGAO + 1):
             pagina = linhas()
-            achou = next((l for l in pagina if l[1] == cnpj), None)
+            achou = next((l for l in pagina if re.sub(r"\D", "", l[1]) == alvo), None)
             if achou:
                 break
             if parar:
@@ -1656,7 +1656,8 @@ def orgao_publico_pelo_nome(d, busca, grid, cnpj=None):
                            "Escolha o certo, clique em Inserir e depois em Continuar.")
         achou = pagina[0]
     clicar(d, f"[id='{achou[2]}'] a")
-    vincular(d, SEL_ORGAO_INSERIR, grid, cnpj or busca)
+    # a grade mostra "... - CNPJ: 00.000.000/0000-00": conferir pelo CNPJ da linha não depende de acento no nome
+    vincular(d, SEL_ORGAO_INSERIR, grid, formatar_documento(achou[1]) or busca)
 
 
 def parte(d, dados, polo, n=1):
