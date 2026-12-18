@@ -50,7 +50,7 @@ Quem executa lê os dois documentos.
 
 ---
 
-### Tarefa 0: Preparação
+### Task 0 (Tarefa 0): Preparação
 
 - [ ] **Passo 1: Ramo e cópia de trabalho.** O ramo atual (`correcao-lista-e-cnpj-do-reu`) tem 9 commits que o
   `main` não tem, inclusive o login com certificado, de que o TRF1 depende. Ele também tem mudanças não salvas,
@@ -68,7 +68,7 @@ Quem executa lê os dois documentos.
 
 ---
 
-### Tarefa 1: O robô sabe em que tribunal está
+### Task 1 (Tarefa 1): O robô sabe em que tribunal está
 
 **Arquivos:**
 - Criar: `sistema/tribunais.py`
@@ -140,7 +140,7 @@ def test_historico_anota_o_tribunal():
 
 ---
 
-### Tarefa 2: Regras do escritório por tribunal
+### Task 2 (Tarefa 2): Regras do escritório por tribunal
 
 **Arquivos:** modificar `sistema/novo_processo.py` (`carregar_escritorio`, linhas 109-133; `identificar_pessoa`,
 linha 626). Teste em `testes/test_novo_processo.py`.
@@ -189,7 +189,7 @@ def test_regras_do_trf1_separadas_das_do_tjmt():
 
 ---
 
-### Tarefa 3: A chave na API
+### Task 3 (Tarefa 3): A chave na API
 
 **Arquivos:** modificar `sistema/app_web.py`: início (linha 52), `raiz` (74), `ler_pendentes_ia` (144),
 `ver_escritorio` (346), `salvar_escritorio` (360), `ver_mapa` (422), `clientes` (451) e relatório e histórico
@@ -246,7 +246,7 @@ def test_regras_do_trf1_separadas_das_do_tjmt():
 
 ---
 
-### Tarefa 4: Ler as telas do TRF1 (com alguém do escritório no computador)
+### Task 4 (Tarefa 4): Ler as telas do TRF1 (com alguém do escritório no computador)
 
 Esta tarefa não pode ser delegada: o certificado e o PJeOffice só estão no computador do escritório, e o
 PJeOffice pode pedir a senha do certificado. Quem conduz é a sessão principal, com o usuário avisado antes.
@@ -280,7 +280,7 @@ PJeOffice pode pedir a senha do certificado. Quem conduz é a sessão principal,
 
 ---
 
-### Tarefa 5: Leitura da inicial no TRF1
+### Task 5 (Tarefa 5): Leitura da inicial no TRF1
 
 **Arquivos:** modificar `sistema/novo_processo.py` (`escolher_jurisdicao`, linha 428; `identificar`, linha 462).
 Teste em `testes/test_novo_processo.py`.
@@ -357,7 +357,7 @@ def test_tjmt_continua_com_um_reu():
 
 ---
 
-### Tarefa 6: Vários réus na preparação do cliente
+### Task 6 (Tarefa 6): Vários réus na preparação do cliente
 
 **Arquivos:** modificar `sistema/novo_processo.py`: `completar_com_inicial` (637), `erro_no_valor` (736),
 `valores_para_corrigir` (782) e `preparar` (794). Teste em `testes/test_novo_processo.py`.
@@ -398,7 +398,7 @@ def test_tjmt_continua_com_um_reu():
 
 ---
 
-### Tarefa 7: Vincular no PJe do TRF1
+### Task 7 (Tarefa 7): Vincular no PJe do TRF1
 
 **Arquivos:** modificar `sistema/novo_processo.py`: `parte` (1527), `ETAPAS` (2028) e mais uma função perto de
 `pessoa_juridica` (1605). O Juízo 100% digital fica onde a Tarefa 4 achou: `caracteristicas` (1719) ou
@@ -438,7 +438,7 @@ def test_tjmt_continua_com_um_reu():
 
 ---
 
-### Tarefa 8: Ficha na API com vários réus e Juízo 100% digital
+### Task 8 (Tarefa 8): Ficha na API com vários réus e Juízo 100% digital
 
 **Arquivos:** modificar `sistema/app_web.py`: `CAMPOS` (30), `campos_para_corrigir` (473) e `corrigir` (533).
 Teste em `testes/test_app_web.py`.
@@ -465,7 +465,7 @@ Teste em `testes/test_app_web.py`.
 
 ---
 
-### Tarefa 9: A tela
+### Task 9 (Tarefa 9): A tela
 
 **Arquivo:** modificar `sistema/web/index.html`. Os números de linha abaixo são do mapeamento de 18/12/2026.
 
@@ -510,7 +510,7 @@ Teste em `testes/test_app_web.py`.
 
 ---
 
-### Tarefa 10: Aceite (com o escritório)
+### Task 10 (Tarefa 10): Aceite (com o escritório)
 
 - [ ] **Passo 1: Testes.** Rode os quatro arquivos de teste (`test_novo_processo`, `test_app_web`,
   `test_porteiro`, `test_servidor`). Esperado: todos passam.
