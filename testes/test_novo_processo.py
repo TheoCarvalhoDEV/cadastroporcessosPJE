@@ -1378,6 +1378,16 @@ def test_inicial_do_trf1_com_tres_reus():
     assert d["entidade 3"] == "UNIÃO FEDERAL" and d["pessoa passivo 3"] == "ÓRGÃO PÚBLICO"
 
 
+def test_trf1_sem_reu_achado_ainda_e_autor_reu_e_digital():
+    sem_reu = TEXTO_TRF1.replace("em desfavor de", "contra")
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        d, motivos = robo.identificar(sem_reu, "X.pdf")
+    assert d["entidade"] is None and "entidade 2" not in d
+    assert (d["tipo ativo"], d["tipo passivo"], d["juízo 100% digital"]) == ("AUTOR", "REU", "SIM")
+    assert motivos["tipo ativo"] == "no TRF1 é sempre AUTOR e REU"
+
+
 def test_tjmt_continua_com_um_reu():
     d, _ = robo.identificar(TEXTO_TRF1, "X.pdf")  # chave em TJMT
     assert "entidade 2" not in d and "juízo 100% digital" not in d and d.get("tipo ativo") != "AUTOR"

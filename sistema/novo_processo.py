@@ -620,8 +620,8 @@ def identificar(texto, nome_arquivo):
         "pedido de liminar ou antecipação de tutela": "SIM" if pede_tutela else "NÃO",
         "segredo de justiça": "SIM" if "segredo de justiça" in minusculo or "sigilo" in minusculo else "NÃO",
     }
-    if TRIBUNAL["varios_reus"] and reu:  # TRF1: vários réus, AUTOR/REU e Juízo 100% digital
-        for n, (nome_reu, doc) in enumerate(reus_da_inicial(depois[reu.start(1):]), 1):
+    if TRIBUNAL["varios_reus"]:  # TRF1: vários réus, AUTOR/REU e Juízo 100% digital
+        for n, (nome_reu, doc) in enumerate(reus_da_inicial(depois[reu.start(1):]) if reu else [], 1):
             sufixo = "" if n == 1 else f" {n}"
             busca = orgao_publico(nome_reu)
             dados[f"entidade{sufixo}"], dados[f"cnpj{sufixo}"] = nome_reu, None if busca else doc
