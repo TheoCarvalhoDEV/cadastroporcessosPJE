@@ -629,11 +629,16 @@ def identificar(texto, nome_arquivo):
     if TRIBUNAL["varios_reus"]:  # TRF1: vários réus, AUTOR/REU e Juízo 100% digital
         for n, (nome_reu, doc) in enumerate(reus_da_inicial(depois[reu.start(1):]) if reu else [], 1):
             sufixo = "" if n == 1 else f" {n}"
-            busca = orgao_publico(nome_reu)
+            busca, sempre_reu = orgao_publico(nome_reu), nome_reu.upper() in CNPJ_SEMPRE
+            doc = None if sempre_reu else doc  # como no TJMT: "Sempre" vence o CNPJ da peça (preparar e parte usam o cadastrado)
             dados[f"entidade{sufixo}"], dados[f"cnpj{sufixo}"] = nome_reu, doc and formatar_documento(doc)  # órgão público também: o CNPJ escolhe a unidade
             if n > 1:
                 dados[f"pessoa passivo{sufixo}"] = identificar_pessoa(nome_reu, doc)
-            if busca:
+            motivos.pop(f"cnpj{sufixo}", None)  # o do réu 1 (acima) valia para o CNPJ da peça, trocado aqui
+            if not doc and nome_reu.upper() in CNPJ_CONHECIDO:
+                motivos[f"cnpj{sufixo}"] = (f"réu conhecido{', marcado para usar sempre' if sempre_reu else ''}: o robô usa o "
+                                            f"CNPJ cadastrado no PJe ({formatar_documento(CNPJ_CONHECIDO[nome_reu.upper()])})")
+            elif busca:
                 motivos[f"cnpj{sufixo}"] = f"órgão público do TRF1: o robô pesquisa pelo nome '{busca}' e escolhe a linha do CNPJ"
         dados["tipo ativo"], dados["tipo passivo"], dados["juízo 100% digital"] = "AUTOR", "REU", "SIM"
         motivos["tipo ativo"] = motivos["tipo passivo"] = "no TRF1 é sempre AUTOR e REU"

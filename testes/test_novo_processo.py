@@ -1389,6 +1389,23 @@ def test_inicial_do_trf1_com_dois_reus():
     assert (d["tipo ativo"], d["tipo passivo"], d["juízo 100% digital"]) == ("AUTOR", "REU", "SIM")
 
 
+def test_trf1_reu_conhecido_marcado_sempre_usa_o_cnpj_cadastrado():
+    """Como no TJMT, para cada réu: "Sempre" nos Réus conhecidos vence o CNPJ da peça, e o motivo diz isso."""
+    conhecidos = {"ASSOCIAÇÃO EXEMPLO DE APOSENTADOS [AEA]": "11222333000181",
+                  "INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]": "29979036044270"}
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        with mock.patch.multiple(robo, mapa_pje=lambda: MAPA_TRF1, CNPJ_CONHECIDO=conhecidos, CNPJ_SEMPRE=set(conhecidos)):
+            d, motivos = robo.identificar(TEXTO_TRF1, "X.pdf")
+            assert d["cnpj"] is None and d["cnpj 2"] is None  # preparar() e parte() usam o cadastrado
+            assert "marcado para usar sempre" in motivos["cnpj"] and "11.222.333/0001-81" in motivos["cnpj"]
+            assert "marcado para usar sempre" in motivos["cnpj 2"] and "29.979.036/0442-70" in motivos["cnpj 2"]
+            assert d["pessoa passivo 2"] == "ÓRGÃO PÚBLICO"
+            robo.CNPJ_SEMPRE = {"INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]"}
+            d, motivos = robo.identificar(TEXTO_TRF1, "X.pdf")
+            assert d["cnpj"] == "11.222.333/0001-81" and "cnpj" not in motivos and d["cnpj 2"] is None
+
+
 def test_jurisdicao_do_trf1_tira_subsecao_e_uf_e_nao_confunde_com_mato_grosso():
     assert robo.escolher_jurisdicao("JUÍZA FEDERAL DA SUBSEÇÃO JUDICIÁRIA FEDERAL DE CÁCERES ESTADO DE MATO GROSSO",
                                     JURISDICOES_MT_TRF1) == "Subseção Judiciária de Cáceres-MT"
