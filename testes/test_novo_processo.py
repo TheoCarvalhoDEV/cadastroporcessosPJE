@@ -1743,6 +1743,40 @@ def test_juizo_digital_marca_sim_e_nao():
     assert rodar("TJMT", "SIM") == []
 
 
+def test_assunto_com_varios_codigos_entra_na_ordem():
+    """TRF1: o 7779 é complementar e o PJe só aceita depois de um que não seja ('1156, 7779')."""
+    def rodar(texto, ja_no_processo=()):
+        digitados, no_processo = [], list(ja_no_processo)
+        campo = mock.Mock(**{"fill.side_effect": lambda c: (digitados.append(c), no_processo.append(c))})
+        d = mock.Mock(**{"query_selector_all.side_effect":
+                         lambda s: [1] if "l_processoAssunto" in s and any(f"'{c}'" in s for c in no_processo) else []})
+        with mock.patch.object(robo, "clicar", lambda d, s: None), mock.patch.object(robo, "aguardar", lambda d: None), \
+             mock.patch.object(robo, "visivel", lambda d, s, timeout=30: campo), \
+             mock.patch.object(robo, "esperar_ate", lambda c, *a, **k: c()):
+            robo.assunto(d, {"assunto principal": texto})
+        return digitados
+    assert rodar("1156 - DIREITO DO CONSUMIDOR, 7779 - Indenização por Dano Moral") == ["1156", "7779"]
+    assert rodar("1156; 7779") == ["1156", "7779"]
+    assert rodar("10433 - Indenização por Dano Moral") == ["10433"]
+    assert rodar("1156, 7779", ja_no_processo=["1156"]) == ["7779"]  # refazendo a etapa: não repete
+
+
+def test_trf1_marca_o_endereco_para_usar_no_processo():
+    """No TRF1 o 'Usar no processo' do endereço vem desmarcado (o PJe recusa vincular); no TJMT já vem marcado."""
+    def rodar(tribunal, marcado):
+        caixa = mock.Mock(**{"is_checked.return_value": marcado})
+        linha = mock.Mock(**{"inner_text.return_value": "78216-581 Rua Inventada", "query_selector.return_value": caixa})
+        d = mock.Mock(**{"query_selector_all.return_value": [linha]})
+        with guardando_regras(), mock.patch.object(robo, "aguardar", lambda d: None), \
+             mock.patch.object(robo, "destacar", lambda e: None):
+            robo.usar_tribunal(tribunal)
+            robo.usar_endereco_no_processo(d)
+        return caixa.click.call_count
+    assert rodar("TRF1", marcado=False) == 1
+    assert rodar("TRF1", marcado=True) == 0
+    assert rodar("TJMT", marcado=False) == 0  # TJMT: clicar desmarca/dá erro, não mexe
+
+
 if __name__ == "__main__":
     testes = [f for n, f in sorted(globals().items()) if n.startswith("test_")]
     for t in testes:

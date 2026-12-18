@@ -1552,20 +1552,26 @@ def competencia(d, dados):
                    "Incluir e depois em Continuar.")
 
 
+def codigos_de_assunto(texto):
+    """'1156 - DIREITO DO CONSUMIDOR, 7779 - Indenização...' -> ['1156', '7779']: o código no começo e depois de
+    cada vírgula ou ponto e vírgula (no TRF1 um assunto complementar só entra depois de um que não seja)."""
+    return re.findall(r"(?:^|[,;])\s*(\d+)", texto)
+
+
 def assunto(d, dados):
-    """Digita o código, pesquisa e clica em Adicionar no resultado de baixo."""
-    codigo = re.match(r"\d+", dados["assunto principal"])[0]
-    no_processo = f"xpath=//table[starts-with(@id,'l_processoAssuntoListList')]//td[normalize-space()='{codigo}']"
+    """Para cada código, na ordem: digita, pesquisa e clica em Adicionar no resultado de baixo."""
     clicar(d, "[id='assunto_lbl']")
-    if d.query_selector_all(no_processo):
-        log(f"  O assunto {codigo} já está no processo.")
-        return
-    visivel(d, "input[id$=':codAssuntoTrf']").fill(codigo)
-    clicar(d, "[id='r_processoAssuntoListSearchForm:search']")
-    visivel(d, f"xpath=//table[starts-with(@id,'r_processoAssuntoListList')]//tr[td[normalize-space()='{codigo}']]"
-               "//a[@title='Adicionar']").click()
-    aguardar(d)
-    esperar_ate(lambda: d.query_selector_all(no_processo))
+    for codigo in codigos_de_assunto(dados["assunto principal"]):
+        no_processo = f"xpath=//table[starts-with(@id,'l_processoAssuntoListList')]//td[normalize-space()='{codigo}']"
+        if d.query_selector_all(no_processo):
+            log(f"  O assunto {codigo} já está no processo.")
+            continue
+        visivel(d, "input[id$=':codAssuntoTrf']").fill(codigo)
+        clicar(d, "[id='r_processoAssuntoListSearchForm:search']")
+        visivel(d, f"xpath=//table[starts-with(@id,'r_processoAssuntoListList')]//tr[td[normalize-space()='{codigo}']]"
+                   "//a[@title='Adicionar']").click()
+        aguardar(d)
+        esperar_ate(lambda: d.query_selector_all(no_processo))
 
 
 def linhas_da_grade(d, grid):
@@ -1775,7 +1781,22 @@ def conferir_endereco(d, nome, endereco=""):
         cadastrar_endereco(d, nome, endereco)
         enderecos = enderecos_da_parte(d)
     log(f"  Endereço(s) de {nome}: {' / '.join(enderecos)}")
+    usar_endereco_no_processo(d)
     avisos.append(f"Endereço usado para {nome}: {enderecos[0]} (confira se está atualizado).")
+
+
+def usar_endereco_no_processo(d):
+    """TRF1: o 'Usar no processo' do 1º endereço vem desmarcado e o PJe recusa vincular sem ele ("Selecione ao
+    menos um endereço"). No TJMT já vem marcado e clicar desmarca/dá erro: lá não mexe."""
+    if not TRIBUNAL["marcar_endereco"]:
+        return
+    linha = next(tr for tr in d.query_selector_all("table[id*='enderecoGridTabList'] tbody tr") if tr.inner_text().strip())
+    caixa = linha.query_selector("input[type='radio'], input[type='checkbox']")
+    if caixa and not caixa.is_checked():  # ponytail: sem caixa reconhecível, o vincular avisa como antes
+        destacar(caixa)
+        log("    marcar: Usar no processo")
+        caixa.click()
+        aguardar(d)
 
 
 def cadastrar_endereco(d, nome, endereco):
