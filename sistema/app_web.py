@@ -397,14 +397,15 @@ def trocar_tribunal():
     global escritorio
     if robo.SERVIDOR:
         abort(403, "No servidor, o tribunal é o TJMT.")
-    if estado["tarefa"] or estado["pausa"]:
-        abort(409, "Espere o robô terminar (ou responda a pausa) para trocar de tribunal.")
     sigla = (request.get_json() or {}).get("sigla")
     if sigla not in robo.tribunais.TRIBUNAIS:
         abort(400, "Tribunal desconhecido.")
-    robo.gravar_json(robo.ARQUIVO_ESCRITORIO, {**ler_escritorio(), "tribunal": sigla})
-    escritorio = robo.usar_tribunal(sigla)
-    estado["resultados"] = {}
+    with trava:  # a mesma de em_tarefa: o robô não começa no meio da troca
+        if estado["tarefa"] or estado["pausa"]:
+            abort(409, "Espere o robô terminar (ou responda a pausa) para trocar de tribunal.")
+        robo.gravar_json(robo.ARQUIVO_ESCRITORIO, {**ler_escritorio(), "tribunal": sigla})
+        escritorio = robo.usar_tribunal(sigla)
+        estado["resultados"] = {}
     return jsonify(ok=True, tribunal=sigla)
 
 
