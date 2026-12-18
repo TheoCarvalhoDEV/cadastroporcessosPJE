@@ -1332,6 +1332,13 @@ def test_regras_do_trf1_separadas_das_do_tjmt():
         assert robo.orgao_publico("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]") is None
 
 
+def test_orgao_publico_ignora_linha_vazia_da_lista():
+    with guardando_regras(), mock.patch.object(robo, "ORGAOS_PUBLICOS", {"": "INSS", "UNIAO": "", "INSS": "INSTITUTO NACIONAL SEGURO SOCIAL"}):
+        assert robo.orgao_publico("FULANO DE TAL") is None
+        assert robo.orgao_publico("UNIAO FEDERAL") is None
+        assert robo.orgao_publico("INSS") == "INSTITUTO NACIONAL SEGURO SOCIAL"
+
+
 def test_sem_escritorio_json_tjmt_volta_as_regras_de_fabrica():
     falta = os.path.join(tempfile.mkdtemp(), "nao_existe.json")
     with guardando_regras(), mock.patch.object(robo, "ARQUIVO_ESCRITORIO", falta):

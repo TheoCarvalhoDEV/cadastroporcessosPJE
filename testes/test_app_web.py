@@ -695,6 +695,27 @@ def test_tirar_e_repor_reu_2_fica_gravado():
     com_chave(corpo)
 
 
+def test_acrescentar_reu_3_na_ficha_grava():
+    def corpo(web, arquivo):
+        pasta, gravado = tempfile.mkdtemp(), []
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        form = {"matéria": "DIREITO CIVIL", "jurisdição": "CUIABÁ CÍVEL", "classe judicial": "PROCEDIMENTO COMUM CÍVEL (7)",
+                "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "nome completo": "FULANA DE TAL",
+                "cpf": "111.444.777-35", "tipo passivo": "RÉU", "justiça gratuita": "SIM", "valor da causa": "1.000,00",
+                "pedido de liminar ou antecipação de tutela": "NÃO", "segredo de justiça": "NÃO",
+                "entidade": "INSS", "pessoa passivo": "ÓRGÃO PÚBLICO", "juízo 100% digital": "SIM",
+                "entidade 3": "EMPRESA Z", "pessoa passivo 3": "JURÍDICA", "cnpj 3": "11.222.333/0001-81"}
+        with mock.patch.object(app_web, "pasta_do_cliente", lambda n: pasta), \
+             mock.patch.object(robo, "valores_para_corrigir", lambda p: {}), \
+             mock.patch.object(robo, "salvar_correcoes", lambda p, c: gravado.append(c)):
+            r = web.post("/api/clientes/Fulana/corrigir", json=form)
+            assert r.status_code == 200, r.get_json()
+            assert gravado[-1]["entidade 3"] == "EMPRESA Z" and gravado[-1]["cnpj 3"] == "11.222.333/0001-81", gravado[-1]
+            r = web.post("/api/clientes/Fulana/corrigir", json={**form, "cnpj 3": "11.222.333/0001-80"})
+            assert r.status_code == 400 and "Réu 3" in r.get_json()["erro"]
+    com_chave(corpo)
+
+
 def test_reu_tirado_continua_tirado_ao_abrir_e_salvar_de_novo():
     def corpo(web, arquivo):
         raiz = tempfile.mkdtemp()

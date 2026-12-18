@@ -727,6 +727,7 @@
       <svg class="logo-txt" aria-hidden="true"><use href="#i-autus"></use></svg>
     </button>
     <span class="vsep" aria-hidden="true"></span>
+    <div class="seg" id="tribunal" role="group" aria-label="Tribunal" hidden></div>
     <span class="row t-sm escritorio-topo"><span class="cor-esc" aria-hidden="true"></span><img class="logo-esc" id="logo-escritorio" alt="" hidden><span class="ellipsis" id="nome-escritorio">Autus</span></span>
     <nav class="tabs" aria-label="Menu principal">
       <button class="nav" id="ir-inicio" type="button"><svg class="ic" aria-hidden="true"><use href="#i-home"></use></svg>Início</button>
@@ -983,11 +984,11 @@ async function api(url, corpo, segundos = 30) {
 }
 
 // ---------- estado ----------
-let cfg = null, mapa = { materias: {} }, clientes = [], raizClientes = "", atual = null, editando = false, filtro = "";
+let cfg = null, mapa = { materias: {} }, clientes = [], raizClientes = "", avisoClientes = "", atual = null, editando = false, filtro = "";
 let est = { tarefa: "", atual: "", pausa: null, resultados: {}, etapas: [] }, fila = [];
 const logLinhas = [], desmarcados = new Set();
 const TIPOS_PARTE_COMUNS = ["REQUERENTE", "EXEQUENTE", "AUTOR", "REQUERIDO", "EXECUTADO", "RÉU"];
-const SIM_NAO = ["justiça gratuita", "segredo de justiça", "pedido de liminar ou antecipação de tutela"];
+const SIM_NAO = ["justiça gratuita", "segredo de justiça", "pedido de liminar ou antecipação de tutela", "juízo 100% digital"];
 const ETAPA_CURTA = { "Assuntos": "Assunto", "Partes - polo ativo": "Polo ativo", "Partes - polo passivo": "Polo passivo",
   "Petições e documentos": "Documentos" };
 const curta = nome => ETAPA_CURTA[nome] || nome;
@@ -1286,7 +1287,7 @@ async function lerClientes() {
   if (!carregouLista) encher($("#grupos"), esqueletoLista());  // na primeira leitura: esqueleto no lugar da lista
   try {
     const r = await api("/api/clientes");
-    clientes = r.clientes; raizClientes = r.raiz;
+    clientes = r.clientes; raizClientes = r.raiz; avisoClientes = r.aviso || "";
   } catch (e) { clientes = []; avisar(e.message); }
   carregouLista = true;
   $("#atualizar").title = cfg && cfg.servidor ? "Ler a lista de novo" : "Ler de novo a pasta " + raizClientes;
@@ -1363,7 +1364,7 @@ function desenharLista() {
 function desenharVazio() {
   const srv = cfg && cfg.servidor;
   $("#vazio-enviar").hidden = !srv;
-  $("#vazio-txt").textContent = srv ? "Arraste para cá as pastas dos clientes, uma pasta por cliente, com a petição inicial em PDF e os anexos. A IA começa a ler na hora."
+  $("#vazio-txt").textContent = avisoClientes ? avisoClientes : srv ? "Arraste para cá as pastas dos clientes, uma pasta por cliente, com a petição inicial em PDF e os anexos. A IA começa a ler na hora."
     : `Cada cliente é uma pasta dentro de ${raizClientes || "pasta de clientes"}, com a petição inicial em PDF e os anexos. Crie as pastas e clique em Atualizar a lista.`;
   $("#vazio-nota").textContent = srv ? "Só entram arquivos .pdf e .docx que estejam dentro da pasta de um cliente."
     : `Exemplo: a pasta "Maria da Silva [Ação de Cobrança]" com a petição em PDF e "${(cfg && cfg.prefixo_anexo) || "DOC"} 01] RG.pdf".`;
@@ -1408,8 +1409,25 @@ const BLOCOS = [
   ["Polo passivo", [["Réu", "entidade"], ["CPF/CNPJ no PJe", "cnpj"], ["Tipo de pessoa", "pessoa passivo"], ["Tipo da parte", "tipo passivo"]]],
   ["Características", [["Justiça gratuita", "justiça gratuita"], ["Liminar ou tutela", "pedido de liminar ou antecipação de tutela"], ["Segredo de justiça", "segredo de justiça"], ["Prioridade", "prioridade de processo"], ["Valor da causa", "valor da causa"]]],
 ];
-const CHAVES_FICHA = BLOCOS.flatMap(([, campos]) => campos.map(([, chave]) => chave));
-const rotuloDe = chave => (BLOCOS.flatMap(([, c]) => c).find(([, k]) => k === chave) || [chave])[0];
+const noTRF1 = () => cfg.tribunal === "TRF1";  // réus a mais, Juízo 100% digital e órgãos públicos só existem aqui
+// réus 2, 3... (TRF1): `entidade N` é o nome; um réu tirado na ficha continua na lista, com `tirado`, para poder ser reposto
+const numerosDosReus = () => Object.keys(ficha.campos).map(c => /^entidade (\d+)$/.exec(c)).filter(Boolean).map(m => +m[1]).sort((a, b) => a - b);
+let repondoReu = "";  // número do réu que está sendo reposto agora: ele deixa de contar como tirado
+const reuTirado = chave => {
+  const m = /^(?:entidade|cnpj|pessoa passivo) (\d+)$/.exec(chave);
+  return !!m && m[1] !== repondoReu && !!(ficha.campos["entidade " + m[1]] || {}).tirado;
+};
+// os blocos da ficha: os fixos, mais (TRF1) um bloco por réu a mais depois do polo passivo e o Juízo 100% digital nas características
+function blocosDaFicha() {
+  const juizo = ficha.campos["juízo 100% digital"] ? [["Juízo 100% digital", "juízo 100% digital"]] : [];
+  const blocos = BLOCOS.map(([t, campos]) => [t, t === "Características" ? [...campos, ...juizo] : campos]);
+  const reus = numerosDosReus().map(n => [`Réu ${n}`, reuTirado(`entidade ${n}`) ? [["Nome do réu", `entidade ${n}`]]
+    : [["Nome do réu", `entidade ${n}`], ["CPF/CNPJ no PJe", `cnpj ${n}`], ["Tipo de pessoa", `pessoa passivo ${n}`]], n]);
+  blocos.splice(blocos.findIndex(([t]) => t === "Polo passivo") + 1, 0, ...reus);
+  return blocos;
+}
+const chavesDaFicha = () => blocosDaFicha().flatMap(([, campos]) => campos.map(([, chave]) => chave));
+const rotuloDe = chave => (blocosDaFicha().flatMap(([, c]) => c).find(([, k]) => k === chave) || [chave])[0];
 // etiqueta de origemDoCampo -> [classe, ícone, texto] ("origem do dado" do desenho)
 const ORIGEM = { "Lido pela IA": ["og og-ia", "scan", "Lido pela IA"], "Do .docx": ["og og-docx", "file", "Do .docx"],
   "Corrigido": ["og og-user", "pencil", "Corrigido por você"], "Padrão": ["og", "building", "Padrão do escritório"],
@@ -1459,7 +1477,7 @@ function origemDoCampo(c, motivo) {
   return c.falta ? ["alerta", "Falta", FALTA_NA_INICIAL] : ["", "", ""];
 }
 const FALTA_NA_INICIAL = "Não informado na inicial: preencha.";
-const valorDe = chave => (ficha.campos[chave] || {}).atual || ficha.dados[chave] || "";
+const valorDe = chave => reuTirado(chave) ? "" : (ficha.campos[chave] || {}).atual || ficha.dados[chave] || "";  // réu tirado: nada dele vale
 const semPrioridade = v => !v || /^(NAO|NENHUM)/.test(parecido(v));  // "Não aplicável" no .docx = nenhuma prioridade
 function opcoesDe(chave) {  // as opções do PJe (cascata matéria > jurisdição > competência > classe); null = texto livre
   const m0 = acharOpcao(materias(), valorDe("matéria")) || "";
@@ -1501,18 +1519,19 @@ function desenharFicha(nome, r, novo) {
   const nArquivos = r.dados ? r.dados.anexos.length + 1 + (r.docx ? 1 : 0) : 0;
   let pendentes = 0;
   const aConferir = [];  // [chave, rótulo, dica, valor] do que pede conferência (o resumo mostra só isto)
-  const blocos = BLOCOS.map(([tituloBloco, campos]) => {
+  const blocos = blocosDaFicha().map(([tituloBloco, campos, nReu]) => {
     let nPend = 0;
     const linhas = campos.map(([rotulo, chave]) => {
       if (lendo) return h("div", { class: "fr", "aria-hidden": "true" }, h("span", { class: "skel bloco", style: "height:9px;width:28%;margin:4px 0 9px" }),
         h("span", { class: "skel bloco", style: "height:12px;width:62%" }));
       const l = linhaDoCampo(rotulo, chave, ocupado, brilhar && ia.campos.includes(chave));
-      if (l.pend) { nPend++; aConferir.push([chave, (tituloBloco.startsWith("Polo") ? tituloBloco + " · " : "") + rotulo, l.dica, l.mostrado]); }
+      if (l.pend) { nPend++; aConferir.push([chave, (/^(Polo|Réu \d)/.test(tituloBloco) ? tituloBloco + " · " : "") + rotulo, l.dica, l.mostrado]); }
       return l.el;
     });
     pendentes += nPend;
+    const [acao, editor] = lendo ? [] : acaoDoBloco(tituloBloco, nReu, ocupado);
     return h("div", {}, h("div", { class: "blk-h" }, h("span", { class: "h3 grow" }, tituloBloco),
-      h("span", { class: "t-xs t-3 num" }, lendo ? "a IA está lendo" : nPend ? `${nPend} para conferir` : "tudo certo")), linhas);
+      h("span", { class: "t-xs t-3 num" }, lendo ? "a IA está lendo" : nPend ? `${nPend} para conferir` : "tudo certo"), acao), linhas, editor);
   });
   const checks = ia && ia.estado === "lida" ? conferencias(ia) : [];
   for (const [ok, t, d, chave] of checks) if (!ok && chave && !aConferir.some(a => a[0] === chave)) aConferir.push([chave, rotuloDe(chave), `${t}. ${d}`, ""]);
@@ -1528,7 +1547,7 @@ function desenharFicha(nome, r, novo) {
       h("div", { class: "fr doc" }, lendo ? h("span", { class: "skel fixo", style: "width:15px;height:15px;border-radius:50%" }) : ic("check", "ic-sm t-ok"),
         h("span", { class: "col grow g-0 min-0" }, h("span", { class: "mono quebra" }, n), h("span", { class: "t-xs t-3" }, m)),
         h("span", { class: cls }, t)))) : null;
-  const preenchidos = CHAVES_FICHA.filter(k => valorDe(k)).length, certas = checks.filter(c => c[0]).length;
+  const preenchidos = chavesDaFicha().filter(k => valorDe(k)).length, certas = checks.filter(c => c[0]).length;
   const faixaLida = h("div", { class: "row wrap t-sm faixa-lida" },
     ia && ia.estado === "lida" ? h("span", { class: "row b" }, ic("scan", "ic-sm t-ac"), `Lida pela IA${ia.segundos ? ` em ${Math.round(ia.segundos)} s` : ""}`)
       : h("span", { class: "row b" }, ic("file", "ic-sm t-3"), ia && ia.estado === "pendente" ? "Por enquanto, lida pelas regras de texto" : "Lida pelas regras de texto"),
@@ -1551,7 +1570,7 @@ function desenharFicha(nome, r, novo) {
     h("div", { class: "row wrap g-12" },
       h("span", { class: "avt avt-lg", "aria-hidden": "true" }, iniciais(principal)),
       h("div", { class: "col grow g-2 min-220" }, h("h2", { class: "h2" }, principal),
-        h("span", { class: "t-sm t-2" }, [acao || "Ação", "TJMT 1º grau", nArquivos ? `pasta com ${nArquivos} arquivos` : ""].filter(Boolean).join(" · "))),
+        h("span", { class: "t-sm t-2" }, [acao || "Ação", cfg.tribunal_nome, nArquivos ? `pasta com ${nArquivos} arquivos` : ""].filter(Boolean).join(" · "))),
       seloCli ? selo(seloCli) : null, botaoApagar(nome, principal)),
     estadoIA,
     lendo ? null : faixaLida,
@@ -1583,7 +1602,8 @@ function desenharResumo({ nome, r, s, res, ocupado, principal, acao, nArquivos, 
   f.conferir = new Set(aConferir.map(a => a[0]));  // "Está certo" só para o que pede conferência
   const frase = (lidaPelaIA ? "" : "A petição foi lida pelas regras de texto. ")
     + (n === 1 ? "Só 1 campo precisa da sua conferência." : n ? `${n} campos precisam da sua conferência.` : r.problema ? "Falta conferir a pasta." : "Nenhum campo precisa de conferência.");
-  const v = k => valorMostrado(k, valorDe(k));
+  const reusAMais = numerosDosReus().filter(n => !reuTirado(`entidade ${n}`)).length;  // TRF1: o resumo mostra o 1º réu e "+ N"
+  const v = k => { const t = valorMostrado(k, valorDe(k)); return k === "entidade" && t && reusAMais ? `${t} + ${reusAMais}` : t; };
   const linhas = [[titulo(valorDe("tipo ativo")) || "Autor", "nome completo"], [titulo(valorDe("tipo passivo")) || "Réu", "entidade"], ["Ação", "", acao],
     ["Assunto", "assunto principal"], ["Competência", "competência"], ["Valor da causa", "valor da causa"],
     ["Documentos", "", nArquivos ? `${nArquivos} ${nArquivos === 1 ? "arquivo" : "arquivos"}` : ""]].filter(([k, , val]) => k !== "Ação" || val);
@@ -1619,10 +1639,29 @@ function desenharResumo({ nome, r, s, res, ocupado, principal, acao, nArquivos, 
     rodape));
   desenharSalvo();
 }
+// o botão no cabeçalho de um bloco (só TRF1): "Acrescentar réu" no polo passivo; "Tirar este réu" ou "Repor réu" em cada réu a mais
+function acaoDoBloco(titulo, nReu, ocupado) {
+  const botao = (texto, aoClicar, icone) => h("button", { class: "link-ac t-sm", type: "button", disabled: ocupado, onclick: aoClicar }, icone ? ic(icone, "ic-sm") : null, texto);
+  if (nReu) {
+    const chave = `entidade ${nReu}`;
+    return [reuTirado(chave) ? botao("Repor réu", () => abrirCampo(chave)) : botao("Tirar este réu", () => tirarReu(chave, nReu), "trash"), null];
+  }
+  if (titulo !== "Polo passivo" || !noTRF1()) return [];
+  const novo = `entidade ${Math.max(1, ...numerosDosReus()) + 1}`, editor = h("div");
+  const btn = botao("Acrescentar réu", () => abrirCampo(novo), "plus");
+  btn.setAttribute("aria-expanded", "false");
+  ficha.linhas[novo] = [btn, editor, "o nome do réu"];  // o editor abre aqui, embaixo do polo passivo
+  return [btn, editor];
+}
+async function tirarReu(chave, n) {
+  if (!await confirmar(`Tirar o réu ${n}?`, "O robô não cadastra este réu. Dá para repor depois, na própria ficha.", "Tirar este réu", true)) return;
+  try { await salvarCampo(chave, ""); } catch (e) { avisar(e.message); }
+}
 function linhaDoCampo(rotulo, chave, ocupado, nova) {
   const f = ficha, c = f.campos[chave] || {}, v = valorDe(chave);
   let [tom, curto, longo] = origemDoCampo(c, f.motivos[chave]), mostrado = valorMostrado(chave, v);
   if (chave === "raça" && !v) [tom, curto, longo, mostrado] = ["", "Padrão", "Vazio: o robô marca a raça/cor padrão do escritório.", titulo(cfg.raca_padrao || "ND - NÃO DECLARADO")];
+  if (c.tirado) [tom, curto, longo, mostrado] = ["", "", "", "Tirado: o robô não cadastra este réu"];
   const conhecido = chave === "cnpj" && !v && (cfg.partes_conhecidas || {})[(valorDe("entidade") || "").toUpperCase()];
   if (conhecido) [tom, curto, longo, mostrado] = ["", "Réus conhecidos", "CNPJ que o escritório já usa para este réu.", formatarDoc(conhecido)];
   let dica = tom === "alerta" ? longo : "";
@@ -1685,7 +1724,7 @@ function editorDe(chave, textoOk = "Salvar") {
   if (lista) controle = escolha(chave, chave === "prioridade de processo" && semPrioridade(v) ? "" : v, op, { vazio: chave === "prioridade de processo" ? "Nenhuma" : "Escolha" });
   else {
     controle = h("input", { value: v, autocomplete: "off" });
-    if (["cpf", "cnpj"].includes(chave)) { controle.classList.add("mono"); controle.setAttribute("inputmode", "numeric"); }
+    if (/^(cpf|cnpj)( \d+)?$/.test(chave)) { controle.classList.add("mono"); controle.setAttribute("inputmode", "numeric"); }
     if (chave === "valor da causa") controle.setAttribute("inputmode", "decimal");
     if (chave.startsWith("tipo ")) controle.setAttribute("list", "dl-tipos-parte");
     if (chave === "raça") controle.placeholder = `${cfg.raca_padrao || "ND - NÃO DECLARADO"} (padrão do escritório)`;
@@ -1712,7 +1751,10 @@ function editorDe(chave, textoOk = "Salvar") {
 }
 // salvar UM campo = mandar a ficha inteira com ele trocado (o servidor confere tudo junto) e dizer qual mudou
 async function salvarCampo(chave, novo) {
-  const f = ficha, corpo = Object.fromEntries(CHAVES_FICHA.map(k => [k, valorEnviado(k)]));
+  const f = ficha, reu = /^entidade (\d+)$/.exec(chave);
+  repondoReu = reu && novo.trim() ? reu[1] : "";  // réu tirado e posto de volta: o CPF/CNPJ e o tipo de pessoa dele voltam a valer
+  const corpo = Object.fromEntries(chavesDaFicha().map(k => [k, valorEnviado(k)]));  // (réu tirado: tudo dele vai vazio)
+  repondoReu = "";
   corpo._mudados = String(novo).trim() !== String(corpo[chave]).trim() ? [chave] : [];  // para o relatório: o que vocês corrigiram
   corpo[chave] = novo;
   salvoAs = { nome: f.nome, salvando: true }; desenharSalvo();
@@ -1870,7 +1912,7 @@ function desenharConcluido(nome, res) {
   const [principal] = partesDoNome(nome);
   encher($("#ficha"), h("div", { class: "col g-14" },
     h("div", { class: "row wrap g-12" }, h("span", { class: "avt avt-lg", "aria-hidden": "true" }, iniciais(principal)),
-      h("div", { class: "col grow g-2 min-220" }, h("h2", { class: "h2" }, principal), h("span", { class: "t-sm t-2" }, [partesDoNome(nome)[1], "TJMT 1º grau"].filter(Boolean).join(" · "))),
+      h("div", { class: "col grow g-2 min-220" }, h("h2", { class: "h2" }, principal), h("span", { class: "t-sm t-2" }, [partesDoNome(nome)[1], cfg.tribunal_nome].filter(Boolean).join(" · "))),
       selo(["ok", "Rascunho no PJe"])),
     cartaoPronto(nome, res)));
 }
@@ -1912,7 +1954,8 @@ function acharNoTexto(paginas, alvo) {  // { pagina, ini, fim } no texto plano d
 function alvosDe(chave) {
   const v = valorDe(chave), lista = [];
   if (SIM_NAO.includes(chave)) lista.push(...{ "justiça gratuita": ["justiça gratuita", "gratuidade da justiça", "assistência judiciária"],
-    "segredo de justiça": ["segredo de justiça"], "pedido de liminar ou antecipação de tutela": ["tutela de urgência", "tutela antecipada", "antecipação de tutela", "liminar"] }[chave]);
+    "segredo de justiça": ["segredo de justiça"], "pedido de liminar ou antecipação de tutela": ["tutela de urgência", "tutela antecipada", "antecipação de tutela", "liminar"],
+    "juízo 100% digital": ["juízo 100% digital", "juízo 100 digital"] }[chave]);
   else if (v && !(chave === "prioridade de processo" && semPrioridade(v))) { lista.push(v); if (v.length > 40) lista.push(v.slice(0, 40)); }
   for (const q of (ficha.motivos[chave] || "").matchAll(/"([^"]+)"/g)) lista.push(...q[1].split(";").map(x => x.replace(/^\.\.\.|\.\.\.$/g, "").trim()));
   return lista;
@@ -1924,7 +1967,7 @@ async function carregarTexto(nome) {
   const t = await textos.get(nome);
   if (!ficha || ficha.nome !== nome || !$("#autus-desk")) return;
   ficha.texto = t;
-  for (const chave of CHAVES_FICHA) ficha.achados[chave] = alvosDe(chave).reduce((a, alvo) => a || acharNoTexto(t.paginas, alvo), null);
+  for (const chave of chavesDaFicha()) ficha.achados[chave] = alvosDe(chave).reduce((a, alvo) => a || acharNoTexto(t.paginas, alvo), null);
   desenharPaginas();
   destacarNaPeticao(false);
   $("#autus-desk").scrollTop = ficha.rolagemDesk;
@@ -2237,7 +2280,7 @@ function cartaoPronto(nome, res) {
       h("span", { class: "selo-check" }, checkAnimado(30, "")),
       h("div", { class: "col grow g-4 min-220" },
         h("div", { class: "row wrap" }, h("h3", { class: "h1 t-3xl" }, "Rascunho pronto no PJe"), h("span", { class: "bd", style: "letter-spacing:.06em" }, "RASCUNHO")),
-        h("p", { class: "t-2" }, [principal, acao, "TJMT 1º grau"].filter(Boolean).join(" · "))),
+        h("p", { class: "t-2" }, [principal, acao, cfg.tribunal_nome].filter(Boolean).join(" · "))),
       b.rascunho ? h("a", { class: "btn btn-p btn-lg", href: b.rascunho, target: "_blank", rel: "noopener" }, ic("link"), "Abrir o rascunho no PJe") : null),
     h("div", { class: "pronto-corpo" },
       h("div", { class: "col g-10 min-0", style: "flex:1 1 260px" }, h("span", { class: "lbl" }, "Falta você fazer no PJe"),
@@ -2336,6 +2379,7 @@ async function atualizarEstado() {
   desenharFaixas(); desenharAndamento(); desenharInicio();
   if (marcaAutenticador() !== autenticadorDesenhado) assist && assist.passo === 2 ? desenharAssistente() : desenharAutenticador();
   verificarTesteLogin(); atualizarTeste();
+  if (cfg) travarTribunal();
   if (antes.tarefa !== r.tarefa || antes.atual !== r.atual || Object.keys(antes.resultados).length !== Object.keys(r.resultados).length
       || !!antes.pausa !== !!r.pausa || etapaAntes !== etapaAtual().atualN) desenharLista();
   if (antes.tarefa && !r.tarefa) antes.tarefa === "mapear" ? carregarMapa() : carregarClientes();
@@ -2344,7 +2388,7 @@ async function atualizarEstado() {
 // ---------- ajustes: uma coluna de cartões (Escritório, Acesso ao PJe, Documentos) e, para o administrador, o que o robô sabe ----------
 // O escritório muda aqui mesmo e grava pela barra "Salvar alterações". As regras de como o robô identifica cada processo
 // são do administrador do Autus (no servidor) ou de quem instala (no modo local).
-let rotulos = [], partes = [], dicionario = [], haMudancas = false;
+let rotulos = [], partes = [], orgaos = [], dicionario = [], haMudancas = false;
 const veAvancado = () => true;  // escolha do usuário em 13/11: o escritório vê e ajusta tudo
 function desenharConfig() {
   qrMostrado = null;
@@ -2361,7 +2405,12 @@ function desenharConfig() {
     veAvancado() ? cfgAvancado() : null);
   desenharAutenticador();
 }
+const TEXTO_CERTIFICADO = "No TRF1 o robô entra com o certificado digital (PJeOffice deste computador).";
 function cartaoAcesso() {
+  if (noTRF1()) return h("section", { class: "card card-p col g-14", "aria-labelledby": "aj-pje" },
+    h("h2", { class: "h2", id: "aj-pje" }, "Acesso ao PJe"),
+    h("div", { class: "row wrap g-10" }, h("span", { class: "bd bd-ok" }, ic("lock"), "Certificado digital"), h("p", { class: "grow min-220" }, TEXTO_CERTIFICADO)),
+    h("p", { class: "t-xs t-3" }, "Precisa do PJeOffice Pro aberto e do certificado instalado neste computador."));
   const p = cfg.pje, cert = !!cfg.login_certificado, pronto = loginPronto();
   const falta = [!cert && !p.tem_senha && "a senha", !p.tem_totp && "o código de 6 números"].filter(Boolean);
   const testar = h("button", { class: "btn", type: "button", disabled: !cert && !(p.cpf && p.tem_senha), onclick: async () => {
@@ -2435,6 +2484,9 @@ function cfgAvancado() {
           ["cnpj", "CNPJ no PJe", { class: "in mono", inputmode: "numeric", placeholder: "00.000.000/0000-00" }],
           ["quando", "Quando usar este CNPJ", { opcoes: [["peca", "Só se a inicial não trouxer"], ["sempre", "Sempre, mesmo que a inicial traga outro"]] }]],
           { tipo: "Réu", mostrar: r => [r.nome, (formatarDoc(r.cnpj) || r.cnpj) + (r.quando === "sempre" ? " (sempre)" : "")], textoNovo: "Adicionar réu", vazio: "Nenhum réu conhecido ainda." })),
+      noTRF1() ? grupoDeRegras("Órgãos públicos", "Réus que o PJe acha só pelo nome, sem CNPJ (INSS, União...). Quando o nome na inicial tem a primeira parte, o robô pesquisa pela segunda. Maiúscula e acento não importam.",
+        listaDeRegras(orgaos, [["nome", "Nome na inicial", { placeholder: "ex.: INSS" }], ["busca", "Nome que o robô pesquisa no PJe", { placeholder: "ex.: INSTITUTO NACIONAL SEGURO SOCIAL" }]],
+          { tipo: "Órgão", mostrar: r => [r.nome, r.busca], textoNovo: "Adicionar órgão", vazio: "Nenhum órgão público ainda." })) : null,
       grupoDeRegras("Rótulos da ficha .docx", "Quando o modelo do escritório chama um campo por outro nome. O robô lê as linhas “Rótulo: valor” e as tabelas de duas colunas.",
         listaDeRegras(rotulos, [["rotulo", "Rótulo no documento", { placeholder: "ex.: Nome do Autor" }],
           ["campo", "Campo do robô", { opcoes: cfg.campos.map(([c, n]) => [c, `${n} (${c})`]) }]],
@@ -2500,7 +2552,7 @@ let assist = null, testeDesde = 0;
 const refTeste = {};  // o relógio e a barra de "Entrando no PJe com este login…" (mudam a cada consulta do estado)
 const PASSOS_ASS = ["Escritório", "Login do PJe", "Pasta do cliente", "Tudo pronto"];
 // com o certificado (só modo local) o robô entra pelo PJeOffice sem CPF e senha; o código de 6 números o PJe pede igual
-const loginPronto = () => !!(cfg.pje.tem_totp && (cfg.login_certificado || (cfg.pje.cpf && cfg.pje.tem_senha)));
+const loginPronto = () => noTRF1() || !!(cfg.pje.tem_totp && (cfg.login_certificado || (cfg.pje.cpf && cfg.pje.tem_senha)));  // TRF1: sempre o certificado
 const precisaAssistente = () => !cfg.assistente_feito && !loginPronto();
 function abrirAssistente(passo = 1, modo = "primeiro") {
   assist = { passo, modo, codigo: cfg.pje.tem_totp ? "celular" : null, msg: "", testando: false, falhou: false };
@@ -2983,6 +3035,7 @@ async function carregarEscritorio() {
   // na tela viram linhas de texto; no arquivo, dicionários e listas
   rotulos = Object.entries(cfg.rotulos_docx).map(([rotulo, campo]) => ({ rotulo, campo }));
   partes = Object.entries(cfg.partes_conhecidas).map(([nome, cnpj]) => ({ nome, cnpj, quando: (cfg.cnpj_sempre || []).includes(nome) ? "sempre" : "peca" }));
+  orgaos = Object.entries(cfg.orgaos_publicos || {}).map(([nome, busca]) => ({ nome, busca }));
   dicionario = cfg.dicionario.map(t => ({ frases: t.frases.join("; "), assunto: t.assunto || "", materia: t.materia || "" }));
   pjeDigitado = { cpf: cfg.pje.cpf, senha: "", totp_key: "" };
   haMudancas = false;
@@ -2992,6 +3045,24 @@ async function carregarEscritorio() {
 // ---------- servidor: entrar, sair e enviar pastas ----------
 function aplicarServidor() {
   $("#sair").hidden = $("#enviar-pastas").hidden = $("#inicio-enviar").hidden = !cfg.servidor;
+  const chave = $("#tribunal");  // a chave TJMT | TRF1: só no computador do escritório
+  chave.hidden = !!cfg.servidor || !(cfg.tribunais || []).length;
+  encher(chave, (cfg.tribunais || []).map(t => h("button", { type: "button", "data-nome": t.nome, "aria-pressed": String(t.sigla === cfg.tribunal),
+    onclick: () => trocarTribunal(t.sigla) }, t.sigla)));
+  travarTribunal();
+}
+// com o robô trabalhando ou parado esperando você, a chave fica travada (o servidor também recusa)
+function travarTribunal() {
+  const ocupado = !!(est.tarefa || est.pausa);
+  for (const b of $("#tribunal").children) {
+    b.disabled = ocupado;
+    b.title = ocupado ? "Espere o robô terminar para trocar de tribunal" : b.dataset.nome;
+  }
+}
+async function trocarTribunal(sigla) {
+  if (sigla === cfg.tribunal) return;
+  if (haMudancas) return avisar("Salve as alterações antes de trocar de tribunal.");
+  try { await api("/api/tribunal", { sigla }); location.reload(); } catch (e) { avisar(e.message); }
 }
 // tela de entrar: metade branca (o que muda: entrar, pedido enviado, criar senha) e metade índigo (a petição sendo lida)
 function telaEntrar(conteudo) {
@@ -3452,6 +3523,7 @@ async function salvarConfig() {
   const corpo = { ...resto,
     rotulos_docx: Object.fromEntries(rotulos.filter(r => r.rotulo.trim() && r.campo).map(r => [r.rotulo.trim().toLowerCase(), r.campo])),
     partes_conhecidas: Object.fromEntries(partes.filter(p => p.nome.trim()).map(p => [p.nome.trim().toUpperCase(), p.cnpj])),
+    orgaos_publicos: Object.fromEntries(orgaos.filter(o => o.nome.trim() && o.busca.trim()).map(o => [o.nome.trim().toUpperCase(), o.busca.trim().toUpperCase()])),  // linha pela metade não vale
     cnpj_sempre: partes.filter(p => p.nome.trim() && p.quando === "sempre").map(p => p.nome.trim().toUpperCase()),
     dicionario: dicionario.filter(t => t.frases.trim() || t.assunto.trim() || t.materia).map(t => ({
       frases: t.frases.split(";").map(f => f.trim()).filter(Boolean), assunto: t.assunto.trim(), materia: t.materia })),

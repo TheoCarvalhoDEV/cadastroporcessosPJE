@@ -681,6 +681,8 @@ def orgao_publico(nome):
     """Nome de busca do órgão público da lista do tribunal (ORGAOS_PUBLICOS) a que o nome da inicial se refere, ou None."""
     p = parecido(nome)
     for chave, busca in ORGAOS_PUBLICOS.items():
+        if not parecido(chave) or not parecido(busca):  # linha vazia na lista: "" está em todo nome
+            continue
         if f" {parecido(chave)} " in f" {p} " or parecido(busca) in p:
             return busca
     return None

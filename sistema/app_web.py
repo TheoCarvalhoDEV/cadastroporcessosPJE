@@ -555,10 +555,15 @@ def campos_para_corrigir(valores, tirados=()):
     return lista
 
 
-def campos_da_pasta(pasta):
-    """campos_para_corrigir da pasta, sabendo quais réus foram tirados (correção salva como vazia)."""
+def campos_da_pasta(pasta, form=()):
+    """campos_para_corrigir da pasta, sabendo quais réus foram tirados (correção salva como vazia).
+    `form`: o que a ficha mandou; o réu acrescentado nela (entidade 3...) ainda não existe na pasta."""
     tirados = {c for c, v in robo.ler_correcoes(pasta).items() if REU_EXTRA.fullmatch(c) and v == ""}
-    return campos_para_corrigir(robo.valores_para_corrigir(pasta), tirados)
+    valores = dict(robo.valores_para_corrigir(pasta))
+    for c in form:
+        if REU_EXTRA.fullmatch(c):
+            valores.setdefault(c, ("", "", ""))
+    return campos_para_corrigir(valores, tirados)
 
 
 @app.get("/api/clientes/<path:nome>")
@@ -616,7 +621,7 @@ def corrigir(nome):
     pasta = pasta_do_cliente(nome)
     form = request.get_json()
     novas, erros = {}, []
-    campos = campos_da_pasta(pasta)
+    campos = campos_da_pasta(pasta, form)
     nomes = {c["chave"]: c["nome"] for c in campos}
     do_form = {c: str(form.get(c, "")).strip() for c in nomes}
     sem_nome = [k for k, v in do_form.items() if REU_EXTRA.fullmatch(k) and not v]  # réu 2, 3... tirado na ficha
