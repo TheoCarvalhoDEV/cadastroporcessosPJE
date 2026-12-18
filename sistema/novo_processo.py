@@ -1814,6 +1814,17 @@ def usar_endereco_no_processo(d):
         aguardar(d)
 
 
+def sugestao_do_cep(d):
+    """A sugestão que o PJe abre ao digitar o CEP. None se ele não conhece o CEP: aí a lista mostra só
+    'Termo não encontrado', que não é endereço (clicar nela travava a tela no TRF1)."""
+    try:
+        linha = esperar_ate(lambda: next((tr for tr in d.query_selector_all("table[id$=':suggest'] tr")
+                                          if tr.is_visible() and tr.inner_text().strip()), None), 20)
+    except TempoEsgotado:
+        return None
+    return None if "não encontrado" in linha.inner_text().lower() else linha
+
+
 def cadastrar_endereco(d, nome, endereco):
     """Aba ENDEREÇOS > Adicionar endereço: digita o CEP, escolhe a sugestão (o PJe preenche Estado/Cidade e,
     em CEP de rua, logradouro e bairro), completa o que ficou vazio com a inicial e clica Incluir."""
@@ -1827,12 +1838,10 @@ def cadastrar_endereco(d, nome, endereco):
     cep.fill("")
     cep.focus()
     d.keyboard.type(partes["cep"], delay=100)  # a sugestão só abre com os 9 caracteres (00000-000), tecla a tecla
-    try:
-        sugestao = esperar_ate(lambda: next((tr for tr in d.query_selector_all("table[id$=':suggest'] tr")
-                                             if tr.is_visible() and tr.inner_text().strip()), None), 20)
-    except TempoEsgotado:
+    sugestao = sugestao_do_cep(d)
+    if not sugestao:
         raise Problema(f"O PJe não achou o CEP {partes['cep']} de {nome}. Confira o CEP, cadastre o endereço no Chrome "
-                       "e clique em Tentar de novo.")
+                       "(no TRF1, pela aba Pesquisar endereço) e clique em Tentar de novo.")
     log(f"    escolher: {' '.join(sugestao.inner_text().split())}")
     sugestao.click()
     aguardar(d)

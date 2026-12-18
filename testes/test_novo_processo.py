@@ -1089,6 +1089,15 @@ def test_rascunho_reaberto_em_editor_de_texto_volta_para_arquivo_pdf():
     assert estado["pdf"] and enviados == ["DOC 02].pdf"]
 
 
+def test_cep_que_o_pje_nao_conhece_nao_e_sugestao():
+    linha = lambda texto: mock.Mock(is_visible=lambda: True, inner_text=lambda: texto)
+    pagina = lambda *textos: mock.Mock(query_selector_all=lambda s: [linha(t) for t in textos])
+    with mock.patch.object(robo, "esperar_ate", lambda condicao, *a: condicao() or (_ for _ in ()).throw(robo.TempoEsgotado("x"))):
+        assert robo.sugestao_do_cep(pagina("Termo não encontrado")) is None  # TRF1, 18/12/2026: CEP que não existe
+        assert robo.sugestao_do_cep(pagina()) is None
+        assert robo.sugestao_do_cep(pagina("", "78205-515 Rua X, Cáceres")).inner_text().startswith("78205")
+
+
 def test_documentos_parciais_pausa():
     def na_hora(condicao, *a, **k):  # sem esperar 30 s: a aba não tem onde anexar
         return condicao() or (_ for _ in ()).throw(TimeoutException("não apareceu"))
