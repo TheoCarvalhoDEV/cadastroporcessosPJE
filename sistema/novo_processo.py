@@ -2000,6 +2000,11 @@ def continuar_documentos(d, anexos, ja, total):
     nomes = "; ".join(os.path.basename(a) for a in faltam)
     log(f"  O rascunho já tem {ja} de {total} documentos. Continuando do {os.path.basename(faltam[0])}...")
     clicar(d, "[id='novoAnexo_lbl']")
+    pdf = d.query_selector("[id='raTipoDocPrincipal:0']")  # TRF1: reaberto, volta em "Editor de texto"
+    if pdf and not pdf.is_checked():  # o ADICIONAR dos anexos só aparece em "Arquivo PDF"
+        log("    marcar: Arquivo PDF")
+        pdf.click()
+        aguardar(d)
     try:
         esperar_ate(lambda: d.query_selector_all("input.dz-hidden-input"))
     except TempoEsgotado:

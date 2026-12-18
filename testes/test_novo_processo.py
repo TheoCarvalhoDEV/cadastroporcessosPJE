@@ -1074,6 +1074,21 @@ def test_documentos_parciais_continua_de_onde_parou():
     assert enviados[0] == (4, "DOC 05].pdf", 3) and enviados[-1] == (14, "DOC 15].pdf", 13) and len(enviados) == 11
 
 
+def test_rascunho_reaberto_em_editor_de_texto_volta_para_arquivo_pdf():
+    # TRF1: reaberto, o rascunho mostra "Editor de texto"; o ADICIONAR dos anexos só aparece em "Arquivo PDF"
+    estado = {"pdf": False}
+    radio = mock.Mock(is_checked=lambda: estado["pdf"], click=lambda: estado.update(pdf=True))
+    pagina = mock.Mock(query_selector=lambda s: radio if s == "[id='raTipoDocPrincipal:0']" else None,
+                       query_selector_all=lambda s: ([mock.Mock()] if estado["pdf"] else []) if s == "input.dz-hidden-input"
+                       else [mock.Mock()] if s == ".dz-preview" else [])
+    enviados, contagem = [], iter([2, 3])
+    with mock.patch.multiple(robo, documentos_no_rascunho=lambda d: next(contagem), clicar=lambda d, s: None,
+                             aguardar=lambda d: None, visivel=lambda d, s: mock.Mock(evaluate=lambda js: "Assinar documento(s)"),
+                             adicionar_anexo=lambda d, i, a, linha: enviados.append(a), saida=lambda linha: None):
+        robo.documentos(pagina, "inicial.pdf", ["DOC 01].pdf", "DOC 02].pdf"], refazendo=True)
+    assert estado["pdf"] and enviados == ["DOC 02].pdf"]
+
+
 def test_documentos_parciais_pausa():
     def na_hora(condicao, *a, **k):  # sem esperar 30 s: a aba não tem onde anexar
         return condicao() or (_ for _ in ()).throw(TimeoutException("não apareceu"))
