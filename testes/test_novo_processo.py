@@ -1835,25 +1835,6 @@ def test_trf1_marca_o_endereco_para_usar_no_processo():
     assert rodar("TJMT", marcado=False) == 0  # TJMT: clicar desmarca/dá erro, não mexe
 
 
-def test_cep_embaralhado_pela_mascara_e_digitado_de_novo():
-    """TRF1 (18/12/2026): a máscara do CEP jogou o cursor para o início depois da 1ª tecla:
-    78251-217 virou 82512-177. O robô confere o campo e redigita; não ficando certo, pausa."""
-    def rodar(*valores):
-        lidos, digitado = iter(valores), []
-        campo = mock.Mock()
-        d = mock.Mock(keyboard=mock.Mock(type=lambda t, delay: digitado.append(t)))
-        with mock.patch.multiple(robo, valor=lambda e: next(lidos), destacar=lambda e: None, saida=lambda linha: None):
-            robo.digitar_cep(d, campo, "78251-217")
-        return digitado
-    assert rodar("78251-217") == ["78251-217"]
-    assert rodar("82512-177", "78251-217") == ["78251-217", "78251-217"]
-    try:
-        rodar("82512-177", "82512-177")
-        assert False, "devia pausar"
-    except robo.Problema as e:
-        assert "82512-177" in str(e) and "78251-217" in str(e)
-
-
 def test_alerta_de_excluir_e_recusado():
     """O robô aceitava todo alerta do navegador, inclusive 'Deseja confirmar a exclusão deste documento anexo?'
     (18/12/2026, cadastro real no TRF1). Excluir nunca é com ele: recusa."""

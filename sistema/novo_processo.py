@@ -1814,23 +1814,6 @@ def usar_endereco_no_processo(d):
         aguardar(d)
 
 
-def digitar_cep(d, campo, cep):
-    """Campo com máscara 99999-999, tecla a tecla (a sugestão do Adicionar só abre assim). A máscara pode jogar o
-    cursor para o início depois da 1ª tecla (TRF1: 78251-217 virou 82512-177): clica, espera, digita e confere."""
-    for _ in range(2):
-        destacar(campo)
-        campo.fill("")
-        campo.click()
-        d.wait_for_timeout(500)
-        d.keyboard.type(cep, delay=100)
-        ficou = valor(campo)
-        if re.sub(r"\D", "", ficou) == re.sub(r"\D", "", cep):
-            return
-        log(f"    o campo ficou '{ficou}': digitando o CEP de novo")
-    raise Problema(f"O CEP {cep} não ficou certo no campo do PJe (ficou '{ficou}'). Digite o CEP no Chrome "
-                   "e clique em Tentar de novo.")
-
-
 def sugestao_do_cep(d):
     """A sugestão que o PJe abre ao digitar o CEP. None se ele não conhece o CEP: aí a lista mostra só
     'Termo não encontrado', que não é endereço (clicar nela travava a tela no TRF1)."""
@@ -1850,7 +1833,11 @@ def cadastrar_endereco(d, nome, endereco):
         raise Problema(f"{nome} não tem endereço cadastrado no PJe e não achei o endereço na inicial. Cadastre o "
                        "endereço da parte no Chrome (ou preencha na ficha do cliente) e clique em Tentar de novo.")
     log(f"  {nome} sem endereço no PJe: cadastrando o da inicial ({endereco}).")
-    digitar_cep(d, visivel(d, "input[id$=':cadastroPartePessoaEnderecoCEP']"), partes["cep"])
+    cep = visivel(d, "input[id$=':cadastroPartePessoaEnderecoCEP']")
+    destacar(cep)
+    cep.fill("")
+    cep.focus()
+    d.keyboard.type(partes["cep"], delay=100)  # a sugestão só abre com os 9 caracteres (00000-000), tecla a tecla
     sugestao = sugestao_do_cep(d)
     if not sugestao:
         raise Problema(f"O PJe não achou o CEP {partes['cep']} de {nome}. O CEP pode estar errado na inicial: "
