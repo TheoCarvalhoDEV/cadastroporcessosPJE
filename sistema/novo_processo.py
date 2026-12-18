@@ -2142,8 +2142,10 @@ def cadastrar(cliente):
     Se o cliente já tem rascunho (rascunho.json), continua dele: as etapas 2 a 6 conferem o que já está feito."""
     avisos.clear()
     dados_, origem_ = cliente["dados"], cliente["origem"]
-    da_inicial = [f"{c} ({dados_[c]})" for c, o in origem_.items() if o == "inicial"]
-    por_regra = [f"{c} ({dados_[c]})" for c, o in origem_.items() if o == "regra"]
+    reus = numeros_dos_reus(dados_)  # réu tirado na ficha: o que sobrou dele não é vinculado, não entra no "confira"
+    tirado = lambda c: (m := re.fullmatch(r"(?:entidade|cnpj|pessoa passivo) (\d+)", c)) and int(m[1]) not in reus
+    da_inicial = [f"{c} ({dados_[c]})" for c, o in origem_.items() if o == "inicial" and not tirado(c)]
+    por_regra = [f"{c} ({dados_[c]})" for c, o in origem_.items() if o == "regra" and not tirado(c)]
     if da_inicial:
         avisos.append(f"Tirado da inicial, confira: {'; '.join(da_inicial)}.")
     if por_regra:

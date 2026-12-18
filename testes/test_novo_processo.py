@@ -1464,6 +1464,17 @@ def preparar_trf1(correcoes=None, inicial=INICIAL_DOIS_REUS):
             return robo.preparar(pasta)
 
 
+def test_reu_tirado_nao_aparece_nas_pendencias():
+    """Réu 2 tirado na ficha: o CNPJ e o tipo de pessoa dele, que vieram da inicial, não entram no "confira"."""
+    cliente = {**CLIENTE, "dados": {"entidade 2": "", "cnpj 2": "11.222.333/0001-81", "pessoa passivo 2": "JURÍDICA",
+                                    "valor da causa": "1.000,00"},
+               "origem": {"entidade 2": "corrigido", "cnpj 2": "inicial", "pessoa passivo 2": "regra", "valor da causa": "inicial"}}
+    with mock.patch.multiple(robo, ETAPAS=[], ASSINAR=False, continuar_rascunho=lambda p: None, log=lambda t: None):
+        pendencias = robo.cadastrar(cliente)
+    assert "Tirado da inicial, confira: valor da causa (1.000,00)." in pendencias
+    assert not any("cnpj 2" in p or "pessoa passivo 2" in p for p in pendencias), pendencias
+
+
 def test_preparar_trf1_com_dois_reus():
     dados = preparar_trf1()["dados"]
     assert dados["tipo ativo"] == "AUTOR" and dados["tipo passivo"] == "REU"
