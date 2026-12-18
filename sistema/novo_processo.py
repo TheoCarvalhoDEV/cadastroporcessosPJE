@@ -1814,24 +1814,6 @@ def usar_endereco_no_processo(d):
         aguardar(d)
 
 
-SEL_CEP = "input[id$=':cadastroPartePessoaEnderecoCEP']"
-
-
-def campo_do_cep(d, nome):
-    """TJMT: o CEP já aparece na aba ENDEREÇOS. TRF1: fica na aba 'Pesquisar endereço' (foto do usuário, 18/12/2026)."""
-    cep = d.query_selector(SEL_CEP)
-    aba = None if cep and cep.is_visible() else d.query_selector("text=Pesquisar endereço")
-    if aba:
-        log("    clicar: Pesquisar endereço")
-        aba.click()
-        aguardar(d)
-    try:
-        return visivel(d, SEL_CEP)
-    except TempoEsgotado:  # ponytail: o campo do CEP no TRF1 é suposto igual ao do TJMT; a pausa guarda o HTML real
-        raise Problema(f"Não achei o campo do CEP para cadastrar o endereço de {nome}. Cadastre o endereço no Chrome "
-                       "e clique em Tentar de novo.")
-
-
 def cadastrar_endereco(d, nome, endereco):
     """Aba ENDEREÇOS > Adicionar endereço: digita o CEP, escolhe a sugestão (o PJe preenche Estado/Cidade e,
     em CEP de rua, logradouro e bairro), completa o que ficou vazio com a inicial e clica Incluir."""
@@ -1840,7 +1822,7 @@ def cadastrar_endereco(d, nome, endereco):
         raise Problema(f"{nome} não tem endereço cadastrado no PJe e não achei o endereço na inicial. Cadastre o "
                        "endereço da parte no Chrome (ou preencha na ficha do cliente) e clique em Tentar de novo.")
     log(f"  {nome} sem endereço no PJe: cadastrando o da inicial ({endereco}).")
-    cep = campo_do_cep(d, nome)
+    cep = visivel(d, "input[id$=':cadastroPartePessoaEnderecoCEP']")
     destacar(cep)
     cep.fill("")
     cep.focus()
