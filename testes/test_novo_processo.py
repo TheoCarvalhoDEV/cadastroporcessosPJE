@@ -3,6 +3,7 @@ import contextlib
 import copy
 import json
 import os
+import re
 import tempfile
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sistema"))  # o código
@@ -520,10 +521,11 @@ def test_parte_ministerio_publico():
     assert problema is None and acoes[-1][:2] == ("vincular", "input[id$=':btnInserirOrgPub2']")
 
 
-def test_parte_juridica_e_ente_pausam_depois_de_pesquisar():
-    acoes, problema = rodar_parte("JURÍDICA", "BANCO AGIBANK S.A", "10.664.513/0001-50")
-    assert ("digitar", "input[id$=':preCadastroPessoaFisica_nrCPJ']", "10664513000150") in acoes
-    assert problema and "Continuar" in str(problema)
+def test_parte_juridica_vai_pelo_cnpj_e_ente_pausa_depois_de_pesquisar():
+    chamadas = []
+    with mock.patch.object(robo, "pessoa_juridica", lambda d, nome, cnpj, grid: chamadas.append((nome, cnpj))):
+        acoes, problema = rodar_parte("JURÍDICA", "EMPRESA INVENTADA LTDA", "11.222.333/0001-81")
+    assert chamadas == [("EMPRESA INVENTADA LTDA", "11222333000181")] and problema is None
     acoes, problema = rodar_parte("ENTE OU AUTORIDADE", "SECRETARIA DE SAÚDE")
     assert ("clicar", "input[id$=':btnPesquisarEnte']") in acoes and problema
 
@@ -1714,11 +1716,8 @@ def rodar_parte_trf1(dados, n=1, ja=False):
         with mock.patch.multiple(robo, ja_vinculado=lambda d, g, nome: procurou.append(nome) or ja,
                                  abrir_modal_parte=grava("modal"), escolher_pessoa=grava("pessoa"), clicar=grava("clicar"),
                                  digitar=grava("digitar"), vincular=grava("vincular"), saida=lambda l: None,
-                                 orgao_publico_pelo_nome=grava("orgao")):
-            try:
-                robo.parte(None, dados, "P", n)
-            except robo.Problema:  # empresa que não é órgão público: pesquisa e pausa
-                pass
+                                 orgao_publico_pelo_nome=grava("orgao"), pessoa_juridica=grava("empresa")):
+            robo.parte(None, dados, "P", n)
     return acoes, procurou
 
 
@@ -1740,7 +1739,7 @@ def test_parte_passiva_usa_os_campos_do_reu_n():
     dados = {"tipo passivo": "REU", "pessoa passivo": "JURÍDICA", "entidade": "A", "cnpj": "11.222.333/0001-81",
              "pessoa passivo 2": "ÓRGÃO PÚBLICO", "entidade 2": "IBAMA", "cnpj 2": None}
     acoes, procurou = rodar_parte_trf1(dados, 1)
-    assert procurou == ["11.222.333/0001-81"] and ("digitar", "input[id$=':preCadastroPessoaFisica_nrCPJ']", "11222333000181") in acoes
+    assert procurou == ["11.222.333/0001-81"] and acoes[-1] == ("empresa", "A", "11222333000181", "gridPartesPoloPassivoList")
     acoes, procurou = rodar_parte_trf1(dados, 2)
     assert procurou == ["IBAMA"] and acoes[-1][:2] == ("orgao", "IBAMA")
 
@@ -1833,6 +1832,28 @@ def test_trf1_marca_o_endereco_para_usar_no_processo():
     assert rodar("TRF1", marcado=False) == 1
     assert rodar("TRF1", marcado=True) == 0
     assert rodar("TJMT", marcado=False) == 0  # TJMT: clicar desmarca/dá erro, não mexe
+
+
+def test_empresa_e_vinculada_sozinha():
+    """Pessoa jurídica (não órgão público): pesquisa o CNPJ, Confirmar, razão social, endereço e Vincular.
+    Antes o robô pausava depois de pesquisar (TRF1, 18/12/2026)."""
+    feito = []
+    def esperar(condicao, *a):
+        r = condicao()
+        return r if r else (_ for _ in ()).throw(robo.TempoEsgotado("x"))
+    nome_pj = mock.Mock(is_visible=lambda: True)
+    d = mock.Mock(query_selector_all=lambda s: [nome_pj] if s.endswith("dsNomePJ']") else [], query_selector=lambda s: None)
+    with mock.patch.multiple(robo, clicar=lambda d, s: feito.append(re.search(r"[\w:]+(?='\])", s)[0].split(":")[-1]),
+                             digitar=lambda d, s, t: feito.append(("digitar", t)), esperar_ate=esperar,
+                             valor=lambda e: "EMPRESA INVENTADA LTDA", aguardar=lambda d: None,
+                             opcoes_validas=lambda d, s: ["EMPRESA INVENTADA LTDA", "OUTRA"],
+                             escolher=lambda d, s, t: feito.append(("razão social", t)),
+                             conferir_endereco=lambda d, nome, endereco="": feito.append("endereço"),
+                             vincular=lambda d, b, g, n: feito.append(("vincular", n)), saida=lambda linha: None):
+        robo.pessoa_juridica(d, "EMPRESA INVENTADA", "11222333000181", "gridPolo")
+    assert feito == ["1", ("digitar", "11222333000181"), "pesquisarDocumentoPrincipal", "btnConfirmarCadastro",
+                     ("razão social", "EMPRESA INVENTADA LTDA"),
+                     "endereço", ("vincular", "11.222.333/0001-81")], feito
 
 
 def test_alerta_de_excluir_e_recusado():

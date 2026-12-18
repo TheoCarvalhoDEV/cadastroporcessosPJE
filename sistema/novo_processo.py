@@ -1712,17 +1712,47 @@ def parte(d, dados, polo, n=1):
         clicar(d, "a[id*=':preCadastroPessoaFisica_orgaoPublicoList2:0:']")
         vincular(d, "input[id$=':btnInserirOrgPub2']", grid, "MINISTÉRIO PÚBLICO")
     elif pessoa == "JURÍDICA":
-        # ponytail: pesquisa e para; o resto do caminho (empresa que não é órgão público) ainda não foi visto no PJe
-        clicar(d, "input[id$='isOrgaoPublico1SelectOneRadio:1']")    # Órgão público? Não
-        digitar(d, "input[id$=':preCadastroPessoaFisica_nrCPJ']", doc)
-        clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
-        raise Problema(f"Empresa pesquisada pelo CNPJ {doc}. Confira os dados e termine o vínculo de '{nome}' à mão "
-                       "(pessoa jurídica que não é órgão público ainda não foi testada até o fim). Depois clique em Continuar.")
+        pessoa_juridica(d, nome, doc, grid)
     else:  # ENTE OU AUTORIDADE: a busca pelo nome pode trazer muitas páginas; quem escolhe é a pessoa
         visivel(d, "input[id$=':preCadastroPessoaFisica_nomeEnte']").fill(nome)
         clicar(d, "input[id$=':btnPesquisarEnte']")
         raise Problema(f"Ente ou autoridade pesquisado pelo nome '{nome}'. Escolha o certo na lista, clique em "
                        "Inserir e depois em Continuar.")
+
+
+# 2º passo da empresa: a lista logo depois do rótulo "Razão social da parte no processo" (foto do usuário, TRF1)
+SEL_RAZAO_SOCIAL = ("xpath=//*[contains(normalize-space(text()), 'Razão social da parte')]/following::select[1]")
+
+
+def pessoa_juridica(d, nome, cnpj, grid):
+    """Empresa (não órgão público) pelo CNPJ: pesquisa, Confirmar, escolhe a razão social, confere o endereço e
+    vincula, como a pessoa física. Caminho ensinado no TRF1 em 18/12/2026 (empresas rés de verdade)."""
+    clicar(d, "input[id$='isOrgaoPublico1SelectOneRadio:1']")    # Órgão público? Não
+    digitar(d, "input[id$=':preCadastroPessoaFisica_nrCPJ']", cnpj)
+    clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
+    try:  # o PJe preenche o nome da empresa (Receita) no 1º passo
+        esperar_ate(lambda: next((e for e in d.query_selector_all("input[id$=':dsNomePJ']")
+                                  if e.is_visible() and valor(e).strip()), None))
+    except TempoEsgotado:
+        raise Problema(f"O PJe não trouxe a empresa do CNPJ {cnpj}: {mensagens_da_tela(d, ERRO_NA_TELA) or 'sem mensagem'}. "
+                       f"Vincule '{nome}' à mão e clique em Continuar.")
+    clicar(d, "input[id$=':btnConfirmarCadastro']")
+    tipo = d.query_selector("select[id$=':tpParteAlteracao']")  # como na física: o servidor só registra com 'change'
+    if tipo:
+        tipo.evaluate("e => e.dispatchEvent(new Event('change'))")
+        aguardar(d)
+    try:
+        opcoes = esperar_ate(lambda: opcoes_validas(d, SEL_RAZAO_SOCIAL))
+    except TempoEsgotado:
+        raise Problema(f"Não achei a lista 'Razão social da parte no processo' de '{nome}'. Escolha à mão, "
+                       "confira o endereço, clique em Vincular e depois em Continuar.")
+    escolher(d, SEL_RAZAO_SOCIAL, opcoes[0])  # ponytail: a 1ª razão social; o aviso abaixo mostra qual foi
+    if len(opcoes) > 1:
+        avisos.append(f"{nome}: o PJe ofereceu {len(opcoes)} razões sociais ({' | '.join(opcoes)}); o robô escolheu "
+                      f"'{opcoes[0]}'. Confira no rascunho.")
+    aguardar(d)
+    conferir_endereco(d, nome)
+    vincular(d, "input[id$=':btnInserirParteProcesso']", grid, formatar_documento(cnpj))
 
 
 def partes_passivas(d, dados):
