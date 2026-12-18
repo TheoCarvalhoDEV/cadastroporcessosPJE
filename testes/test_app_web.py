@@ -768,6 +768,28 @@ def test_tirar_e_repor_reu_2_fica_gravado():
     com_chave(corpo)
 
 
+def test_tirar_reu_guarda_o_que_ja_tinha_sido_corrigido_nele():
+    """"Dá para repor depois": tirar o réu 2 não apaga o CNPJ e o tipo de pessoa corrigidos antes; repor traz de volta."""
+    def corpo(web, arquivo):
+        pasta, gravado = tempfile.mkdtemp(), []
+        robo.salvar_correcoes(pasta, {"entidade 2": "EMPRESA Y", "cnpj 2": "11.222.333/0001-81", "pessoa passivo 2": "JURÍDICA"})
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        form = {"matéria": "DIREITO CIVIL", "jurisdição": "CUIABÁ CÍVEL", "classe judicial": "PROCEDIMENTO COMUM CÍVEL (7)",
+                "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "nome completo": "FULANA DE TAL",
+                "cpf": "111.444.777-35", "tipo passivo": "RÉU", "justiça gratuita": "SIM", "valor da causa": "1.000,00",
+                "pedido de liminar ou antecipação de tutela": "NÃO", "segredo de justiça": "NÃO",
+                "entidade": "INSS", "pessoa passivo": "ÓRGÃO PÚBLICO", "juízo 100% digital": "SIM",
+                "entidade 2": "", "cnpj 2": "", "pessoa passivo 2": ""}
+        with mock.patch.object(app_web, "pasta_do_cliente", lambda n: pasta), \
+             mock.patch.object(robo, "valores_para_corrigir", lambda p: VALORES_COM_REU_2), \
+             mock.patch.object(robo, "salvar_correcoes", lambda p, c: gravado.append(c)):
+            r = web.post("/api/clientes/Fulana/corrigir", json=form)
+            assert r.status_code == 200, r.get_json()
+        assert gravado[-1]["entidade 2"] == "" and gravado[-1]["cnpj 2"] == "11.222.333/0001-81"
+        assert gravado[-1]["pessoa passivo 2"] == "JURÍDICA"
+    com_chave(corpo)
+
+
 def test_acrescentar_reu_3_na_ficha_grava():
     def corpo(web, arquivo):
         pasta, gravado = tempfile.mkdtemp(), []

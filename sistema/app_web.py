@@ -648,6 +648,8 @@ def corrigir(nome):
     sem_nome = [k for k, v in do_form.items() if REU_EXTRA.fullmatch(k) and not v]  # réu 2, 3... tirado na ficha
     tirados = {c for k in sem_nome for c in robo.chaves_do_reu(int(k.split()[1]))}  # o resto dele não conta
     novas.update({k: "" for k in sem_nome})  # grava a retirada: senão o réu volta da inicial
+    antigas = robo.ler_correcoes(pasta)  # o que já tinha sido corrigido no réu tirado fica guardado: repor traz de volta
+    novas.update({c: antigas[c] for c in tirados - set(sem_nome) if antigas.get(c)})
     for campo in campos:
         chave = campo["chave"]
         if chave in tirados:
