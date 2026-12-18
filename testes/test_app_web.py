@@ -572,6 +572,25 @@ def test_salvar_ajustes_no_trf1_nao_mexe_nas_regras_do_tjmt():
     com_chave(corpo)
 
 
+def test_aba_de_outro_tribunal_nao_grava_nem_cadastra():
+    def corpo(web, arquivo):
+        assert salvar(web, padrao={"jurisdição": "CUIABÁ CÍVEL"}, pasta_clientes=tempfile.mkdtemp()).status_code == 200
+        with open(arquivo, encoding="utf-8") as f:
+            antes = json.load(f)
+        # aba aberta no TRF1; em outra aba a chave voltou para TJMT
+        r = salvar(web, tribunal="TRF1", padrao={"matéria": "X"}, pasta_clientes=tempfile.mkdtemp())
+        assert r.status_code == 409 and "outra aba" in r.get_json()["erro"]
+        with open(arquivo, encoding="utf-8") as f:
+            assert json.load(f) == antes
+        assert web.post("/api/clientes/Fulana/corrigir", json={"tribunal": "TRF1"}).status_code == 409
+        assert web.post("/api/cadastrar", json={"clientes": ["Fulana"], "tribunal": "TRF1"}).status_code == 409
+        assert app_web.estado["tarefa"] == ""
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        r = salvar(web, tribunal="TJMT", pasta_clientes=tempfile.mkdtemp())  # o contrário também
+        assert r.status_code == 409
+    com_chave(corpo)
+
+
 def test_salvar_ajustes_no_tjmt_nao_ganha_orgaos_publicos():
     def corpo(web, arquivo):
         pasta = tempfile.mkdtemp()

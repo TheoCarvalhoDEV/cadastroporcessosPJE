@@ -378,6 +378,14 @@ def com_regras_do_tribunal(novo):
     return novo
 
 
+def conferir_tribunal(corpo, sem_chave=None):
+    """A página mostra um tribunal e o servidor está em outro (a chave foi trocada em outra aba): 409, nada muda.
+    `sem_chave`: o tribunal de quem não manda "tribunal" (None = não confere)."""
+    tribunal = (corpo or {}).get("tribunal", sem_chave)
+    if not robo.SERVIDOR and tribunal is not None and tribunal != robo.TRIBUNAL["sigla"]:
+        abort(409, "O Autus foi trocado de tribunal em outra aba. Recarregue a página.")
+
+
 @app.post("/api/tribunal")
 def trocar_tribunal():
     """A chave TJMT | TRF1 (só no computador, com o robô parado)."""
@@ -418,6 +426,7 @@ def salvar_escritorio():
     if estado["tarefa"]:
         abort(409, "Espere o robô terminar para mudar a configuração.")
     novo = request.get_json()
+    conferir_tribunal(novo, "TJMT")  # aba antiga do outro tribunal: gravaria as regras e a pasta dele neste
     pje = novo.pop("pje", {})
     erros = []
     if pje.get("totp_key"):
@@ -620,8 +629,9 @@ def leitura_para_a_ficha(pasta):
 def corrigir(nome):
     """Grava os campos alterados, os que tinham problema (o usuário confirmou) e os já corrigidos antes.
     Mesmas regras do Corrigir dados da janela antiga."""
-    pasta = pasta_do_cliente(nome)
     form = request.get_json()
+    conferir_tribunal(form)
+    pasta = pasta_do_cliente(nome)
     novas, erros = {}, []
     campos = campos_da_pasta(pasta, form)
     nomes = {c["chave"]: c["nome"] for c in campos}
@@ -773,6 +783,7 @@ def restaurar_cliente(nome):
 
 @app.post("/api/cadastrar")
 def iniciar():
+    conferir_tribunal(request.get_json())
     nomes = [os.path.basename(pasta_do_cliente(n)) for n in request.get_json().get("clientes", [])]
     if not nomes:
         abort(400, "Marque pelo menos um cliente pronto.")

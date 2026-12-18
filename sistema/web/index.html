@@ -1388,7 +1388,7 @@ async function cadastrar(nomes) {
   if (!nomes.length || enviandoCadastro) return;
   enviandoCadastro = true; desenharRodape();
   try {
-    await api("/api/cadastrar", { clientes: nomes });
+    await api("/api/cadastrar", { clientes: nomes, tribunal: cfg.tribunal });  // aba de outro tribunal: o servidor recusa
     fila = nomes; atual = null; editando = false;
     mostrarVista("robo");
     mostrarToast((nomes.length === 1 ? "O robô começou." : `O robô começou: ${nomes.length} clientes, um de cada vez.`) + " Pode fechar a página se quiser.");
@@ -1757,6 +1757,7 @@ async function salvarCampo(chave, novo) {
   repondoReu = "";
   corpo._mudados = String(novo).trim() !== String(corpo[chave]).trim() ? [chave] : [];  // para o relatório: o que vocês corrigiram
   corpo[chave] = novo;
+  corpo.tribunal = cfg.tribunal;  // aba de outro tribunal: o servidor recusa
   salvoAs = { nome: f.nome, salvando: true }; desenharSalvo();
   try { await api("/api/clientes/" + encodeURIComponent(f.nome) + "/corrigir", corpo); }
   catch (e) { salvoAs = null; desenharSalvo(); throw e; }
