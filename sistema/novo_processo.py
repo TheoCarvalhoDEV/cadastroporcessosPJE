@@ -1993,7 +1993,7 @@ def continuar_documentos(d, anexos, ja, total):
     except TempoEsgotado:
         # ponytail: a aba depois da inicial salva ainda não foi vista pelo robô; a foto/HTML da pausa mostra como ela é
         raise Problema(f"Não achei onde adicionar anexos na aba Incluir petições. Faltam {len(faltam)}: {nomes}. "
-                       "Envie à mão (tipo 'Documento de comprovação') e clique em Continuar.")
+                       f"Envie à mão (tipo '{TIPOS_ANEXO[1]}') e clique em Continuar.")
     base = len(d.query_selector_all(".dz-preview"))  # o que a lista já mostra fica antes dos novos
     for k, anexo in enumerate(faltam):
         adicionar_anexo(d, ja - 1 + k, anexo, linha=base + k)
