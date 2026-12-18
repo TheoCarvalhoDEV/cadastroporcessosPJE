@@ -1340,6 +1340,16 @@ def test_regras_do_trf1_separadas_das_do_tjmt():
         assert robo.orgao_publico("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]") is None
 
 
+def test_tjmt_ignora_orgaos_publicos_na_raiz():
+    """Arquivo editado à mão (ou de uma versão de antes): o TJMT não tem órgãos públicos, nem que a chave esteja lá."""
+    arq = os.path.join(tempfile.mkdtemp(), "escritorio.json")
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump({"orgaos_publicos": {"BANCO": "BANCO X"}}, f)
+    with guardando_regras(), mock.patch.object(robo, "ARQUIVO_ESCRITORIO", arq):
+        robo.usar_tribunal("TJMT")
+        assert robo.ORGAOS_PUBLICOS == {} and robo.identificar_pessoa("BANCO X", "11222333000181") == "JURÍDICA"
+
+
 def test_orgao_publico_ignora_linha_vazia_da_lista():
     with guardando_regras(), mock.patch.object(robo, "ORGAOS_PUBLICOS", {"": "INSS", "UNIAO": "", "INSS": "INSTITUTO NACIONAL DO SEGURO SOCIAL"}):
         assert robo.orgao_publico("FULANO DE TAL") is None

@@ -136,7 +136,8 @@ def carregar_escritorio():
     PADRAO_SEMPRE = set(regras.get("padrao_sempre", [])) & set(PADRAO)
     CNPJ_CONHECIDO = {k.upper().strip(): re.sub(r"\D", "", v) for k, v in regras.get("partes_conhecidas", CNPJ_CONHECIDO).items()}
     CNPJ_SEMPRE = {k.upper().strip() for k in regras.get("cnpj_sempre", [])} & set(CNPJ_CONHECIDO)
-    ORGAOS_PUBLICOS = dict(regras.get("orgaos_publicos", TRIBUNAL["orgaos_padrao"]))
+    # o TJMT não tem órgãos públicos: a chave na raiz (arquivo editado à mão) não vale
+    ORGAOS_PUBLICOS = dict(TRIBUNAL["orgaos_padrao"] if tjmt else regras.get("orgaos_publicos", TRIBUNAL["orgaos_padrao"]))
     RACA_PADRAO = e.get("raca_padrao") or RACA_PADRAO
     PAUSA_SEGUNDOS = e.get("pausa_segundos", PAUSA_SEGUNDOS)
     ASSINAR = bool(e.get("assinar_no_fim")) and not SERVIDOR
