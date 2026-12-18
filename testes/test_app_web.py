@@ -636,6 +636,20 @@ def test_pasta_do_trf1():
     com_chave(corpo)
 
 
+def test_pasta_do_tjmt_nao_pode_ser_a_do_trf1():
+    def corpo(web, arquivo):
+        assert salvar(web, pasta_clientes=tempfile.mkdtemp()).status_code == 200
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        pasta_trf = tempfile.mkdtemp()
+        assert salvar(web, pasta_clientes=pasta_trf).status_code == 200
+        web.post("/api/tribunal", json={"sigla": "TJMT"})
+        recusa = salvar(web, pasta_clientes=pasta_trf)
+        assert recusa.status_code == 400 and "Use outra pasta para os clientes do TJMT: essa é a do TRF1." in recusa.get_json()["erro"]
+        with open(arquivo, encoding="utf-8") as f:
+            assert json.load(f)["pasta_clientes"] != pasta_trf
+    com_chave(corpo)
+
+
 def test_relatorio_conta_so_o_tribunal_da_chave():
     def corpo(web, arquivo):
         hoje = datetime.date.today().isoformat()

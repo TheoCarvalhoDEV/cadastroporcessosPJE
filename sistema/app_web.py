@@ -462,10 +462,14 @@ def salvar_escritorio():
         if not t.get("frases"):
             erros.append(f"a linha do dicionário com o assunto '{t.get('assunto') or 'vazio'}' precisa de pelo menos uma palavra")
     sigla = robo.TRIBUNAL["sigla"]
-    if sigla != "TJMT" and not robo.SERVIDOR and os.path.isdir(novo.get("pasta_clientes", "")):
-        pasta_tjmt = ler_escritorio().get("pasta_clientes") or os.path.dirname(robo.PASTA)
-        if os.path.normcase(os.path.abspath(novo["pasta_clientes"])) == os.path.normcase(os.path.abspath(pasta_tjmt)):
-            abort(400, f"Use outra pasta para os clientes do {sigla}: essa é a do TJMT.")
+    if not robo.SERVIDOR and os.path.isdir(novo.get("pasta_clientes", "")):  # uma pasta pertence a um tribunal só
+        gravado = ler_escritorio()
+        pastas = {"TJMT": gravado.get("pasta_clientes") or os.path.dirname(robo.PASTA),
+                  **{s: t.get("pasta_clientes") for s, t in gravado.get("tribunais", {}).items()}}
+        mesma = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+        for outro, pasta in pastas.items():
+            if outro != sigla and pasta and mesma(novo["pasta_clientes"], pasta):
+                abort(400, f"Use outra pasta para os clientes do {sigla}: essa é a do {outro}.")
     if erros:
         abort(400, "Confira: " + "; ".join(erros) + ".")
     novo["pausa_segundos"] = float(novo.get("pausa_segundos") or 0)
