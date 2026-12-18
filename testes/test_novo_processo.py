@@ -1089,6 +1089,23 @@ def test_rascunho_reaberto_em_editor_de_texto_volta_para_arquivo_pdf():
     assert estado["pdf"] and enviados == ["DOC 02].pdf"]
 
 
+def test_trf1_abre_pesquisar_endereco_para_achar_o_cep():
+    estado = {"aba": False}
+    cep = mock.Mock(is_visible=lambda: estado["aba"])
+    aba = mock.Mock(click=lambda: estado.update(aba=True))
+    pagina = mock.Mock(query_selector=lambda s: cep if s.endswith("EnderecoCEP']") else aba if "Pesquisar" in s else None)
+    def visivel(d, s):
+        return cep if cep.is_visible() else (_ for _ in ()).throw(robo.TempoEsgotado("sumiu"))
+    with mock.patch.multiple(robo, visivel=visivel, aguardar=lambda d: None, saida=lambda linha: None):
+        assert robo.campo_do_cep(pagina, "Fulano") is cep and estado["aba"]  # TRF1: clicou em Pesquisar endereço
+        estado["aba"], aba.click = False, lambda: None  # a aba não mostra o CEP: pausa, não erro técnico
+        try:
+            robo.campo_do_cep(pagina, "Fulano")
+            assert False, "devia pausar"
+        except robo.Problema as e:
+            assert "Fulano" in str(e) and "CEP" in str(e)
+
+
 def test_documentos_parciais_pausa():
     def na_hora(condicao, *a, **k):  # sem esperar 30 s: a aba não tem onde anexar
         return condicao() or (_ for _ in ()).throw(TimeoutException("não apareceu"))
