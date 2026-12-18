@@ -1393,6 +1393,71 @@ def test_tjmt_continua_com_um_reu():
     assert "entidade 2" not in d and "juízo 100% digital" not in d and d.get("tipo ativo") != "AUTOR"
 
 
+# ---------- cliente com vários réus (TRF1) ----------
+
+AEA = {"entidade": "ASSOCIAÇÃO EXEMPLO AEA", "cnpj": "11.222.333/0001-81"}
+INICIAL_DOIS_REUS = {**AEA, "entidade 2": "INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS", "cnpj 2": None,
+                     "tipo ativo": "AUTOR", "tipo passivo": "REU", "juízo 100% digital": "SIM"}
+
+
+def preparar_trf1(correcoes=None, inicial=INICIAL_DOIS_REUS):
+    """prepara uma pasta do TRF1 (docx com tipo ativo REQUERENTE) e devolve o cliente; usa a pasta e as regras fora do teste"""
+    pasta = pasta_de_cliente(OBRIGATORIOS | AEA | {"tipo ativo": "REQUERENTE"})
+    if correcoes:
+        robo.salvar_correcoes(pasta, correcoes)
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        with mock.patch.object(robo, "dados_da_inicial", lambda c: dict(inicial)):
+            return robo.preparar(pasta)
+
+
+def test_preparar_trf1_com_dois_reus():
+    dados = preparar_trf1()["dados"]
+    assert dados["tipo ativo"] == "AUTOR" and dados["tipo passivo"] == "REU"
+    assert robo.numeros_dos_reus(dados) == [1, 2]
+    assert dados["pessoa passivo 2"] == "ÓRGÃO PÚBLICO" and dados["pessoa passivo"] == "JURÍDICA"
+    assert robo.chaves_do_reu(1) == ("pessoa passivo", "entidade", "cnpj")
+    assert robo.chaves_do_reu(3) == ("pessoa passivo 3", "entidade 3", "cnpj 3")
+
+
+def test_correcao_vale_mais_que_autor_reu():
+    assert preparar_trf1({"tipo ativo": "LITISCONSORTE"})["dados"]["tipo ativo"] == "LITISCONSORTE"
+
+
+def test_reu_tirado_na_ficha_nao_volta():
+    assert robo.numeros_dos_reus(preparar_trf1({"entidade 2": ""})["dados"]) == [1]
+
+
+def test_reu_acrescentado_na_ficha():
+    dados = preparar_trf1({"entidade 3": "EMPRESA X", "cnpj 3": "11.222.333/0001-81"})["dados"]
+    assert robo.numeros_dos_reus(dados) == [1, 2, 3] and dados["pessoa passivo 3"] == "JURÍDICA"
+    try:
+        preparar_trf1({"entidade 3": "EMPRESA X", "cnpj 3": "123"})
+        assert False, "devia parar: CNPJ do réu 3 inválido"
+    except SystemExit as e:
+        assert "CNPJ" in str(e)
+
+
+def test_reu_sem_cnpj_so_vale_para_orgao_publico_no_trf1():
+    try:
+        preparar_trf1({"entidade 3": "EMPRESA X"})
+        assert False, "devia parar: réu 3 sem CNPJ"
+    except SystemExit as e:
+        assert "EMPRESA X" in str(e)
+
+
+def test_erro_no_valor_reus_e_juizo_digital():
+    assert "inválido" in robo.erro_no_valor("cnpj 2", "11.222.333/0001-80")
+    assert robo.erro_no_valor("cnpj 2", "11.222.333/0001-81") == ""
+    assert robo.erro_no_valor("juízo 100% digital", "TALVEZ") != ""
+    assert robo.erro_no_valor("juízo 100% digital", "SIM") == ""
+
+
+def test_pessoas_do_processo_no_tjmt_sao_so_as_duas_partes():
+    assert robo.pessoas_do_processo({"entidade 2": "ALGUÉM"}) == [("pessoa ativo", "nome completo", "cpf"),
+                                                                    ("pessoa passivo", "entidade", "cnpj")]
+
+
 if __name__ == "__main__":
     testes =[f for n, f in sorted(globals().items()) if n.startswith("test_")]
     for t in testes:

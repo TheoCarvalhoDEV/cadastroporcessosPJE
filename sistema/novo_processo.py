@@ -697,6 +697,23 @@ def identificar_pessoa(nome, documento):
     return {11: "FÍSICA", 14: "JURÍDICA"}.get(len(digitos), "")
 
 
+def chaves_do_reu(n):
+    """Campos do réu n (1, 2, ...): (tipo de pessoa, nome, CNPJ). O réu 1 usa os campos de sempre."""
+    sufixo = "" if n == 1 else f" {n}"
+    return f"pessoa passivo{sufixo}", f"entidade{sufixo}", f"cnpj{sufixo}"
+
+
+def numeros_dos_reus(dados):
+    """[1] mais os réus 2, 3... que têm nome preenchido, em ordem."""
+    return [1] + sorted(int(m[1]) for c, v in dados.items() if v and (m := re.fullmatch(r"entidade (\d+)", c)) and int(m[1]) >= 2)
+
+
+def pessoas_do_processo(dados):
+    """[(tipo de pessoa, nome, documento)] do autor e de cada réu. Só o TRF1 tem mais de um réu."""
+    reus = numeros_dos_reus(dados) if TRIBUNAL["varios_reus"] else [1]
+    return [POLOS["A"][2:]] + [chaves_do_reu(n) for n in reus]
+
+
 def completar_com_inicial(dados, inicial, fixos=()):
     """Preenche o que faltar no .docx com a petição inicial e confere o que estiver nos dois.
     Se divergirem, para (melhor parar do que cadastrar com dado errado). Os campos em `fixos` (corrigidos
@@ -709,7 +726,11 @@ def completar_com_inicial(dados, inicial, fixos=()):
             dados[campo] = da_inicial
         elif campo not in REGRAS and comparavel(campo, no_docx) != comparavel(campo, da_inicial):
             sys.exit(f"'{campo}' diverge: o .docx diz '{no_docx}' e a inicial diz '{da_inicial}'. Corrija antes de rodar.")
-    for _, _, c_pessoa, c_nome, c_doc in POLOS.values():  # tipo de pessoa: se ninguém disse, deduz
+    if TRIBUNAL["varios_reus"]:  # TRF1: AUTOR e REU, a não ser que a ficha corrija
+        for campo, valor in (("tipo ativo", "AUTOR"), ("tipo passivo", "REU")):
+            if campo not in fixos:
+                dados[campo] = valor
+    for c_pessoa, c_nome, c_doc in pessoas_do_processo(dados):  # tipo de pessoa: se ninguém disse, deduz
         if not dados.get(c_pessoa):
             dados[c_pessoa] = identificar_pessoa(dados.get(c_nome), dados.get(c_doc))
 
@@ -793,11 +814,13 @@ def formatar_valor(valor):
 def erro_no_valor(campo, valor):
     """Confere o formato dos campos que o robô digita em campo com máscara. '' se estiver certo."""
     digitos = re.sub(r"\D", "", valor)
-    if campo in ("cpf", "cnpj") and valor.strip():
+    if (campo == "cpf" or re.fullmatch(r"cnpj( \d+)?", campo)) and valor.strip():
         if len(digitos) not in (11, 14):
             return "precisa ter 11 dígitos (CPF) ou 14 (CNPJ)"
         if not (cpf_valido(digitos) if len(digitos) == 11 else cnpj_valido(digitos)):
             return f"{'CPF' if len(digitos) == 11 else 'CNPJ'} inválido (confira os números)"
+    if campo == "juízo 100% digital" and valor not in ("SIM", "NÃO"):
+        return "escolha SIM ou NÃO"
     if campo.startswith("pessoa ") and valor not in PESSOAS:
         return f"escolha um destes: {', '.join(PESSOAS)}"
     if campo == "valor da causa" and not (re.fullmatch(r"\d[\d.]*,\d{2}", valor.strip()) and digitos.strip("0")):
@@ -834,7 +857,8 @@ def valores_para_corrigir(pasta):
     caminho_docx, inicial, _ = arquivos_da_pasta(pasta)
     do_docx, da_inicial, correcoes = ler_docx(caminho_docx), dados_da_inicial(inicial), ler_correcoes(pasta)
     base = {**{k: v for k, v in da_inicial.items() if v}, **{k: v for k, v in do_docx.items() if v}}
-    for _, _, c_pessoa, c_nome, c_doc in POLOS.values():  # sugestão do tipo de pessoa (vai na coluna "inicial")
+    base = {**base, **correcoes}  # réu acrescentado ou tirado na ficha
+    for c_pessoa, c_nome, c_doc in pessoas_do_processo(base):  # sugestão do tipo de pessoa (vai na coluna "inicial")
         da_inicial.setdefault(c_pessoa, identificar_pessoa(base.get(c_nome), base.get(c_doc)))
     return {c: (do_docx.get(c, ""), da_inicial.get(c) or "", correcoes.get(c, ""))
             for c in set(do_docx) | set(da_inicial) | set(correcoes)}
@@ -850,12 +874,12 @@ def preparar(pasta):
     if errados:
         sys.exit(f"Correção inválida: {'; '.join(errados)}")
     dados = completar_com_inicial({**do_docx, **correcoes}, inicial, fixos=correcoes)
-    for polo, (_, _, c_pessoa, c_nome, c_doc) in POLOS.items():  # cada tipo de pessoa exige um documento
+    for c_pessoa, c_nome, c_doc in pessoas_do_processo(dados):  # cada tipo de pessoa exige um documento
         pessoa, nome = dados[c_pessoa], dados[c_nome]
         if pessoa not in PESSOAS:
             sys.exit(f"Tipo de pessoa inválido para '{nome}': '{pessoa}'. Escolha na ficha do cliente.")
         doc = dados.get(c_doc, "") or (CNPJ_CONHECIDO.get(nome.upper(), "") if pessoa == "ÓRGÃO PÚBLICO" else "")
-        erro = erro_documento(pessoa, doc)
+        erro = "" if TRIBUNAL["varios_reus"] and pessoa == "ÓRGÃO PÚBLICO" and orgao_publico(nome) else erro_documento(pessoa, doc)
         if erro:
             sys.exit(f"'{nome}' ({pessoa.lower()}): {erro}. Corrija na ficha do cliente.")
     origem = {c: ("corrigido" if c in correcoes else
