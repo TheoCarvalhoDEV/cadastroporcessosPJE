@@ -13,10 +13,11 @@ def _tribunal(sigla, nome, base, **resto):
 
 TRIBUNAIS = {
     "TJMT": _tribunal("TJMT", "TJMT 1º grau", "https://pje.tjmt.jus.br", mapa="mapa_pje.json", certificado=False,
-                      tipos_parte=None, varios_reus=False, juizo_digital=False, orgao_pelo_nome=False, orgaos_padrao={}),
+                      tipos_parte=None, varios_reus=False, juizo_digital=False, orgao_pelo_nome=False, orgaos_padrao={},
+                      marcar_endereco=False),
     "TRF1": _tribunal("TRF1", "TRF1 1º grau", "https://pje1g.trf1.jus.br", mapa="mapa_pje_trf1.json",
                       certificado=True, tipos_parte=("AUTOR", "REU"), varios_reus=True, juizo_digital=True,
-                      orgao_pelo_nome=True,
+                      orgao_pelo_nome=True, marcar_endereco=True,  # "Usar no processo" do endereço vem desmarcado
                       orgaos_padrao={"INSS": "INSTITUTO NACIONAL DO SEGURO SOCIAL", "UNIÃO FEDERAL": "UNIÃO FEDERAL",
                                      "FAZENDA NACIONAL": "UNIAO FEDERAL (FAZENDA NACIONAL)",
                                      "CEF": "CAIXA ECONOMICA FEDERAL", "IBAMA": "IBAMA"}),

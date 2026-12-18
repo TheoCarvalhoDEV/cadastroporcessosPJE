@@ -2986,7 +2986,7 @@ function cfgPadrao() {
     h("div", { class: "grade-2" }, comSempre("matéria", campo("Matéria", sel.m)), comSempre("jurisdição", campo("Jurisdição", sel.j)),
       comSempre("competência", campo("Competência", sel.c)), comSempre("classe judicial", campo("Classe judicial", sel.k))),
     comSempre("assunto principal", campo("Assunto principal", h("input", { class: "in", value: p["assunto principal"] || "", placeholder: "Identificar pelas regras de assunto",
-      oninput: ev => { p["assunto principal"] = ev.target.value; mudou(); } }), "Código e nome, ex.: 10158 - FGTS")),
+      oninput: ev => { p["assunto principal"] = ev.target.value; mudou(); } }), "Código e nome, ex.: 10158 - FGTS. Mais de um, na ordem do PJe: 1156, 7779")),
     campo("Raça/cor quando a ficha não diz", ligado("raca_padrao"), "O PJe exige este campo para pessoa física.")];
 }
 
