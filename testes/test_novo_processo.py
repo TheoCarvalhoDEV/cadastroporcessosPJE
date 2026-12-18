@@ -1847,7 +1847,7 @@ def test_trf1_parte_sem_endereco_pesquisa_o_cep_antes_de_cadastrar():
         def esperar(condicao, *a):
             return condicao() or (_ for _ in ()).throw(robo.TempoEsgotado("x"))
         with guardando_regras(), mock.patch.multiple(robo, clicar=clicar, visivel=lambda d, s: mock.Mock(),
-                                                     destacar=lambda e: None, esperar_ate=esperar, aguardar=lambda d: None,
+                                                     destacar=lambda e: None, esperar_ate=esperar, aguardar=lambda d: None, valor=lambda e: "".join(digitado),
                                                      enderecos_da_parte=lambda d: list(lista), saida=lambda linha: None):
             robo.usar_tribunal(tribunal)
             achou = robo.pesquisar_endereco(d, "Fulana", "Rua dos Sonhos, s/nº, Bairro X, Cáceres/MT, CEP 78251-217")
@@ -1858,6 +1858,25 @@ def test_trf1_parte_sem_endereco_pesquisa_o_cep_antes_de_cadastrar():
     achou, _, cliques = rodar("TRF1", acha=False)  # a pesquisa não acha: volta para Adicionar endereço
     assert achou == [] and "AdicionarEndereco_lbl" in cliques[-1]
     assert rodar("TJMT", acha=True) == ([], [], [])  # TJMT: não pesquisa
+
+
+def test_cep_embaralhado_pela_mascara_e_digitado_de_novo():
+    """TRF1 (18/12/2026): no Pesquisar endereço a máscara jogou o cursor para o início depois da 1ª tecla:
+    78251-217 virou 82512-177. O robô confere o campo e redigita; não ficando certo, pausa."""
+    def rodar(*valores):
+        lidos, digitado = iter(valores), []
+        campo = mock.Mock()
+        d = mock.Mock(keyboard=mock.Mock(type=lambda t, delay: digitado.append(t)))
+        with mock.patch.multiple(robo, valor=lambda e: next(lidos), destacar=lambda e: None, saida=lambda linha: None):
+            robo.digitar_cep(d, campo, "78251-217")
+        return digitado
+    assert rodar("78251-217") == ["78251-217"]
+    assert rodar("82512-177", "78251-217") == ["78251-217", "78251-217"]
+    try:
+        rodar("82512-177", "82512-177")
+        assert False, "devia pausar"
+    except robo.Problema as e:
+        assert "82512-177" in str(e) and "78251-217" in str(e)
 
 
 def test_alerta_de_excluir_e_recusado():
