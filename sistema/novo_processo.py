@@ -1630,14 +1630,19 @@ def orgao_publico_pelo_nome(d, busca, grid, cnpj=None):
 
     if cnpj:
         achou = None
-        for _ in range(MAX_PAGINAS_ORGAO):
+        for n in range(1, MAX_PAGINAS_ORGAO + 1):
             pagina = linhas()
             achou = next((l for l in pagina if l[1] == cnpj), None)
             if achou:
                 break
-            clicar(d, SEL_ORGAO_PROXIMA)
-            try:  # na última página a seta não muda nada
-                esperar_ate(lambda: linhas() != pagina, 5)
+            if parar:
+                sys.exit("Parado pelo usuário.")
+            if n % 10 == 0:
+                log(f"    Procurando o CNPJ {cnpj}: página {n} ({total()} resultados)...")
+            # a seta direto, sem clicar(): o destaque e a pausa em cada uma das 131 páginas do INSS somavam ~10 minutos
+            visivel(d, SEL_ORGAO_PROXIMA).click()
+            try:  # na última página a seta não muda nada; 10 s para uma página lenta não virar "não achei"
+                esperar_ate(lambda: linhas() != pagina, 10)
             except TempoEsgotado:
                 break
         if not achou:

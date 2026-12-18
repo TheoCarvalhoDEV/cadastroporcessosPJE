@@ -1532,19 +1532,24 @@ class PaginaDeOrgaos:
         return f"{self.total} resultados encontrados"
 
 
-def rodar_orgao(paginas, busca="INSTITUTO NACIONAL DO SEGURO SOCIAL", cnpj=None, total=None):
-    """orgao_publico_pelo_nome() com o PJe trocado. Devolve (ações, Problema ou None)."""
+def rodar_orgao(paginas, busca="INSTITUTO NACIONAL DO SEGURO SOCIAL", cnpj=None, total=None, esperas=None):
+    """orgao_publico_pelo_nome() com o PJe trocado. Devolve (ações, Problema ou None). A seta de página é clicada
+    direto (("seta",)), sem clicar(); `esperas` recebe o tempo de cada espera."""
     pagina, acoes = PaginaDeOrgaos(paginas, total), []
-    def clicar(d, seletor):
-        acoes.append(("clicar", seletor))
-        if seletor == robo.SEL_ORGAO_PROXIMA:
-            pagina.atual = min(pagina.atual + 1, len(paginas) - 1)  # na última página a seta não muda nada
+    def proxima():
+        acoes.append(("seta",))
+        pagina.atual = min(pagina.atual + 1, len(paginas) - 1)  # na última página a seta não muda nada
     def esperar_ate(condicao, timeout=30, intervalo=0.25):
+        if esperas is not None:
+            esperas.append(timeout)
         if not condicao():
             raise robo.TempoEsgotado("sem mudança")
         return True
     campo = mock.Mock(**{"fill.side_effect": lambda v: acoes.append(("fill", v))})
-    with mock.patch.multiple(robo, clicar=clicar, esperar_ate=esperar_ate, visivel=lambda d, s: campo,
+    seta = mock.Mock(**{"click.side_effect": proxima})
+    with mock.patch.multiple(robo, clicar=lambda d, s: acoes.append(("clicar", s)), esperar_ate=esperar_ate,
+                             visivel=lambda d, s: seta if s == robo.SEL_ORGAO_PROXIMA else campo,
+                             log=lambda texto: acoes.append(("log", texto)),
                              vincular=lambda d, *a: acoes.append(("vincular",) + a)):
         try:
             robo.orgao_publico_pelo_nome(pagina, busca, "gridPartesPoloPassivoList", cnpj)
@@ -1559,14 +1564,14 @@ def test_orgao_do_trf1_passa_as_paginas_ate_o_cnpj():
     acoes, problema = rodar_orgao(paginas, cnpj="29.979.036/0442-70")
     assert problema is None
     assert acoes == [("fill", "INSTITUTO NACIONAL DO SEGURO SOCIAL"), ("clicar", robo.SEL_ORGAO_PESQUISAR),
-                     ("clicar", robo.SEL_ORGAO_PROXIMA),
+                     ("seta",),
                      ("clicar", "[id='preCadastroPessoaFisicaForm:orgaoPublicoList:6:radionButtonOrgao'] a"),
                      ("vincular", robo.SEL_ORGAO_INSERIR, "gridPartesPoloPassivoList", "29.979.036/0442-70")]
 
 
 def test_orgao_do_trf1_cnpj_na_primeira_pagina_nao_passa_pagina():
     acoes, problema = rodar_orgao([[("INSS A", "29.979.036/0001-40")], [("INSS B", "1")]], cnpj="29.979.036/0001-40")
-    assert problema is None and ("clicar", robo.SEL_ORGAO_PROXIMA) not in acoes
+    assert problema is None and ("seta",) not in acoes
 
 
 def test_orgao_do_trf1_cnpj_que_nao_aparece_pausa():
@@ -1574,7 +1579,7 @@ def test_orgao_do_trf1_cnpj_que_nao_aparece_pausa():
     acoes, problema = rodar_orgao(paginas, cnpj="29.979.036/0442-70", total=652)
     assert "Não achei o CNPJ 29.979.036/0442-70 entre os 652 resultados de 'INSTITUTO NACIONAL DO SEGURO SOCIAL'" in str(problema)
     assert "clique em Inserir e depois em Continuar" in str(problema)
-    assert acoes.count(("clicar", robo.SEL_ORGAO_PROXIMA)) == 2 and not any(a[0] == "vincular" for a in acoes)
+    assert acoes.count(("seta",)) == 2 and not any(a[0] == "vincular" for a in acoes)
 
 
 def test_orgao_do_trf1_para_no_limite_de_paginas():
@@ -1582,11 +1587,13 @@ def test_orgao_do_trf1_para_no_limite_de_paginas():
         def query_selector_all(self, seletor):
             return [self.linha(0, "INSS", f"00.000.000/{self.atual:04d}-00")]
     pagina, cliques = SemFim([[]]), []
-    def clicar(d, seletor):
-        cliques.append(seletor)
+    def proxima():
+        cliques.append(robo.SEL_ORGAO_PROXIMA)
         pagina.atual += 1
-    with mock.patch.multiple(robo, clicar=clicar, esperar_ate=lambda c, *a, **k: c(), MAX_PAGINAS_ORGAO=3,
-                             visivel=lambda d, s: mock.Mock(), vincular=lambda *a: None):
+    seta = mock.Mock(**{"click.side_effect": proxima})
+    with mock.patch.multiple(robo, clicar=lambda d, s: None, esperar_ate=lambda c, *a, **k: c(), MAX_PAGINAS_ORGAO=3,
+                             visivel=lambda d, s: seta if s == robo.SEL_ORGAO_PROXIMA else mock.Mock(),
+                             vincular=lambda *a: None, log=lambda t: None):
         try:
             robo.orgao_publico_pelo_nome(pagina, "INSS", "grade", "99.999.999/9999-99")
             assert False, "devia pausar"
@@ -1595,10 +1602,30 @@ def test_orgao_do_trf1_para_no_limite_de_paginas():
     assert cliques.count(robo.SEL_ORGAO_PROXIMA) <= 3
 
 
+def test_orgao_do_trf1_passa_pagina_sem_pausa_e_avisa_a_cada_10():
+    """O INSS tem 131 páginas: a seta vai direto (sem o destaque e a pausa de clicar), espera até 10 s a tabela mudar
+    e o log ganha uma linha a cada 10 páginas. A linha escolhida e o Inserir continuam com clicar()."""
+    paginas = [[(f"INSS {i}", f"29.979.036/{i:04d}-00")] for i in range(24)] + [[("INSS D", "29.979.036/0442-70")]]
+    esperas = []
+    acoes, problema = rodar_orgao(paginas, cnpj="29.979.036/0442-70", esperas=esperas)
+    assert problema is None and acoes.count(("seta",)) == 24 and ("clicar", robo.SEL_ORGAO_PROXIMA) not in acoes
+    assert set(esperas) == {10}
+    assert [a[1] for a in acoes if a[0] == "log"] == [
+        "    Procurando o CNPJ 29.979.036/0442-70: página 10 (25 resultados)...",
+        "    Procurando o CNPJ 29.979.036/0442-70: página 20 (25 resultados)..."]
+    assert acoes[-2] == ("clicar", "[id='preCadastroPessoaFisicaForm:orgaoPublicoList:120:radionButtonOrgao'] a")
+    with mock.patch.object(robo, "parar", True):  # Parar no meio das páginas
+        try:
+            rodar_orgao(paginas, cnpj="29.979.036/0442-70")
+            assert False, "devia parar"
+        except SystemExit as e:
+            assert "Parado" in str(e)
+
+
 def test_orgao_do_trf1_sem_cnpj_so_pega_se_for_um():
     acoes, problema = rodar_orgao([[("INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS", "29.979.036/0001-40")]], busca="INSS")
     assert problema is None and acoes[-1] == ("vincular", robo.SEL_ORGAO_INSERIR, "gridPartesPoloPassivoList", "INSS")
-    assert ("clicar", robo.SEL_ORGAO_PROXIMA) not in acoes
+    assert ("seta",) not in acoes
     acoes, problema = rodar_orgao([[("UNIAO FEDERAL (FAZENDA NACIONAL)", "00.394.460/0001-41"),
                                     ("UNIÃO FEDERAL", "26.994.558/0001-23")]], busca="UNIÃO FEDERAL")
     assert "UNIAO FEDERAL (FAZENDA NACIONAL)" in str(problema) and "26.994.558/0001-23" in str(problema)
