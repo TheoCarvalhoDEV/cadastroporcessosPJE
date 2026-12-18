@@ -707,7 +707,7 @@ def test_pessoa_fisica_segue_quando_o_pje_pula_para_o_2o_passo_e_para_no_aviso()
 class LoginComCertificado:
     """Tela de login do PJe de mentira: o botão CERTIFICADO DIGITAL faz o que ao_clicar mandar (entrar ou dar alerta)."""
     def __init__(self, ao_clicar, logado=False):
-        self.ao_clicar, self.logado, self.idas, self.url, self.codigo = ao_clicar, logado, [], "painel", False
+        self.ao_clicar, self.logado, self.idas, self.url, self.codigo = ao_clicar, logado, [], "https://pje.tjmt.jus.br/pje/Painel/painel_usuario/advogado.seam", False
 
     def goto(self, url):
         self.idas.append(url)
@@ -1258,6 +1258,29 @@ def test_sessao_do_outro_tribunal_nao_vale_e_trf1_entra_com_certificado():
         finally:
             robo.usar_tribunal("TJMT")
     assert usados == ["certificado"]  # não sai do TJMT nem aproveita a sessão dele
+
+
+def _entrar_em(url_da_pagina, tribunal, entrou_com_certificado):
+    """Roda entrar() com a página em url_da_pagina e o robô no tribunal; devolve o que foi usado para entrar."""
+    pagina, usados = mock.Mock(url=url_da_pagina), []
+    with mock.patch.multiple(robo, logado=lambda d: True, com_certificado=lambda d: usados.append("certificado"),
+                             com_senha=lambda d: usados.append("senha"), sair_do_pje=lambda d: usados.append("sair"),
+                             esperar_ate=lambda *a, **k: True, saida=lambda l: None, LOGIN_CERTIFICADO=False,
+                             entrou_com_certificado=entrou_com_certificado):
+        try:
+            robo.usar_tribunal(tribunal)
+            robo.entrar(pagina)
+        finally:
+            robo.usar_tribunal("TJMT")
+    return usados
+
+
+def test_sessao_do_trf1_nao_vale_no_tjmt():
+    assert _entrar_em("https://pje1g.trf1.jus.br/pje/Painel/painel_usuario/advogado.seam", "TJMT", False) == ["senha"]
+
+
+def test_sessao_do_trf1_vale_no_trf1_com_certificado():
+    assert _entrar_em("https://pje1g.trf1.jus.br/pje/Painel/painel_usuario/advogado.seam", "TRF1", True) == []
 
 
 def test_historico_anota_o_tribunal():

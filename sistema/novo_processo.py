@@ -1129,8 +1129,7 @@ def entrar(d):
     Se a sessão ainda estiver ativa (e foi feita do jeito escolhido), só confere o painel."""
     certificado = LOGIN_CERTIFICADO or TRIBUNAL["certificado"]
     try:
-        de_outro = any(d.url.startswith(t["base"]) for t in tribunais.TRIBUNAIS.values() if t is not TRIBUNAL)
-        if not de_outro and logado(d):  # sessão de outro tribunal não vale
+        if d.url.startswith(TRIBUNAL["base"]) and logado(d):  # sessão de outro tribunal não vale
             if not certificado or entrou_com_certificado:
                 return d  # recuperando no meio do cadastro com a sessão viva: não precisa logar de novo
             # sessão de senha (ou de antes de reabrir o robô) e agora é com certificado: sai e entra de novo
