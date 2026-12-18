@@ -1744,7 +1744,7 @@ def test_juizo_digital_marca_sim_e_nao():
 
 
 if __name__ == "__main__":
-    testes =[f for n, f in sorted(globals().items()) if n.startswith("test_")]
+    testes = [f for n, f in sorted(globals().items()) if n.startswith("test_")]
     for t in testes:
         t()
         print("ok ", t.__name__)

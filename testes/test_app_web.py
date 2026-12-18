@@ -89,7 +89,7 @@ def test_configuracao_e_correcao():
             assert r.status_code == 400 and "CPF inválido" in r.get_json()["erro"]
             form = {c["chave"]: c["atual"] for c in ficha["campos"]} | {
                 "matéria": "DIREITO CIVIL", "jurisdição": "CUIABÁ CÍVEL", "classe judicial": "PROCEDIMENTO COMUM CÍVEL (7)",
-                "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "tipo passivo": "RÉU", "nome completo": "FULANA DE TAL",
+                "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "tipo passivo": "RÉU",
                 "pessoa passivo": "JURÍDICA", "entidade": "BANCO X", "cnpj": "11222333000181", "justiça gratuita": "SIM",
                 "pedido de liminar ou antecipação de tutela": "NÃO", "segredo de justiça": "NÃO"}
             r = web.post("/api/clientes/Fulana/corrigir", json={**form, "_mudados": ["cnpj", "../outra"]})
