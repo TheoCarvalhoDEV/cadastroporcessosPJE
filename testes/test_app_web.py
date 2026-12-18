@@ -12,7 +12,8 @@ import novo_processo as robo
 
 robo.ARQUIVO_HISTORICO = os.path.join(tempfile.mkdtemp(), "historico.jsonl")  # o relatório de verdade não recebe testes
 
-GLOBAIS = ("DICIONARIO", "PADRAO", "PADRAO_SEMPRE", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "LOGIN_CERTIFICADO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+GLOBAIS = ("DICIONARIO", "PADRAO", "PADRAO_SEMPRE", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "LOGIN_CERTIFICADO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX",
+           "TRIBUNAL", "URL_LOGIN", "URL_NOVO_PROCESSO", "URL_RASCUNHO", "ARQUIVO_MAPA", "ORGAOS_PUBLICOS")
 
 
 def test_configuracao_e_correcao():
@@ -497,6 +498,122 @@ def test_leitor_ia_le_as_pastas_pendentes():
     with mock.patch.object(robo, "IA", False), mock.patch.object(robo, "DADOS", tmp), \
          mock.patch.object(robo, "ler_com_ia", lambda c: 1 / 0):
         app_web.ler_pendentes_ia()  # sem ROBO_PROJETO (IA desligada): não lê
+
+
+def com_chave(corpo):
+    """Roda `corpo(web, arquivo)` com um escritorio.json novo e os globais do robô restaurados no fim."""
+    tmp = tempfile.mkdtemp()
+    arquivo = os.path.join(tmp, "escritorio.json")
+    antes = {n: getattr(robo, n) for n in GLOBAIS}
+    try:
+        with mock.patch.object(robo, "ARQUIVO_ESCRITORIO", arquivo), mock.patch.object(robo, "SERVIDOR", False):
+            app_web.escritorio = robo.usar_tribunal("TJMT")
+            corpo(app_web.app.test_client(), arquivo)
+    finally:
+        for n, v in antes.items():
+            setattr(robo, n, v)
+        app_web.estado.update(tarefa="", pausa=None, resultados={})
+        app_web.escritorio = robo.carregar_escritorio()
+
+
+def test_chave_troca_o_tribunal_e_lembra():
+    def corpo(web, arquivo):
+        assert web.post("/api/tribunal", json={"sigla": "TRF1"}).get_json() == {"ok": True, "tribunal": "TRF1"}
+        cfg = web.get("/api/escritorio").get_json()
+        assert cfg["tribunal"] == "TRF1" and cfg["tribunal_nome"] == "TRF1 1º grau"
+        assert {"sigla": "TJMT", "nome": "TJMT 1º grau"} in cfg["tribunais"] and "orgaos_publicos" in cfg
+        with open(arquivo, encoding="utf-8") as f:
+            assert json.load(f)["tribunal"] == "TRF1"
+        assert web.post("/api/tribunal", json={"sigla": "XYZ"}).status_code == 400
+        assert robo.TRIBUNAL["sigla"] == "TRF1"
+    com_chave(corpo)
+
+
+def test_chave_recusa_com_robo_trabalhando_ou_pausado():
+    def corpo(web, arquivo):
+        app_web.estado["tarefa"] = "cadastrar"
+        assert web.post("/api/tribunal", json={"sigla": "TRF1"}).status_code == 409
+        app_web.estado.update(tarefa="", pausa={"etapa": "x"})
+        assert web.post("/api/tribunal", json={"sigla": "TRF1"}).status_code == 409
+        assert robo.TRIBUNAL["sigla"] == "TJMT"
+    com_chave(corpo)
+
+
+def test_chave_nao_existe_no_servidor():
+    def corpo(web, arquivo):
+        with mock.patch.object(robo, "SERVIDOR", True):
+            assert web.post("/api/tribunal", json={"sigla": "TRF1"}).status_code == 403
+        assert robo.TRIBUNAL["sigla"] == "TJMT"
+    com_chave(corpo)
+
+
+def salvar(web, **mudancas):
+    cfg = web.get("/api/escritorio").get_json()
+    corpo = {k: v for k, v in cfg.items() if k not in ("campos", "pessoas", "pje", "servidor", "ia")}
+    corpo.update(pje={"cpf": "", "senha": "", "totp_key": ""}, **mudancas)
+    with mock.patch.object(robo, "gravar_config", lambda c: None), mock.patch.object(robo, "ler_config", lambda: {}):
+        return web.post("/api/escritorio", json=corpo)
+
+
+def test_salvar_ajustes_no_trf1_nao_mexe_nas_regras_do_tjmt():
+    def corpo(web, arquivo):
+        pasta = tempfile.mkdtemp()
+        assert salvar(web, padrao={"jurisdição": "CUIABÁ CÍVEL"}, pasta_clientes=pasta).status_code == 200
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        pasta_trf = tempfile.mkdtemp()
+        assert salvar(web, padrao={"matéria": "X"}, pasta_clientes=pasta_trf).status_code == 200
+        with open(arquivo, encoding="utf-8") as f:
+            gravado = json.load(f)
+        assert gravado["padrao"] == {"jurisdição": "CUIABÁ CÍVEL"} and gravado["pasta_clientes"] == pasta
+        assert gravado["tribunais"]["TRF1"]["padrao"] == {"matéria": "X"} and gravado["tribunal"] == "TRF1"
+        assert "tribunais" not in gravado["tribunais"]["TRF1"] and not isinstance(gravado["tribunais"], list)
+        web.post("/api/tribunal", json={"sigla": "TJMT"})
+        assert web.get("/api/escritorio").get_json()["padrao"] == {"jurisdição": "CUIABÁ CÍVEL"}
+    com_chave(corpo)
+
+
+def test_pasta_do_trf1():
+    def corpo(web, arquivo):
+        pasta_tjmt = tempfile.mkdtemp()
+        assert salvar(web, pasta_clientes=pasta_tjmt).status_code == 200
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        resposta = web.get("/api/clientes").get_json()
+        assert resposta["clientes"] == [] and "TRF1" in resposta["aviso"]
+        recusa = salvar(web, pasta_clientes=pasta_tjmt)
+        assert recusa.status_code == 400 and "outra pasta" in recusa.get_data(as_text=True)
+        outra = tempfile.mkdtemp()
+        assert salvar(web, pasta_clientes=outra).status_code == 200
+        assert app_web.raiz() == outra
+        assert web.get("/api/clientes").get_json()["raiz"] == outra
+    com_chave(corpo)
+
+
+def test_relatorio_conta_so_o_tribunal_da_chave():
+    def corpo(web, arquivo):
+        hoje = datetime.date.today().isoformat()
+        linhas = [{"quando": hoje + "T10:00:00", "tipo": "cadastro", "cliente": "A", "resultado": "pronto"},
+                  {"quando": hoje + "T11:00:00", "tipo": "cadastro", "cliente": "B", "resultado": "pronto", "tribunal": "TRF1"}]
+        historico = os.path.join(tempfile.mkdtemp(), "h.jsonl")
+        with open(historico, "w", encoding="utf-8") as f:
+            f.write("".join(json.dumps(l) + "\n" for l in linhas))
+        with mock.patch.object(robo, "ARQUIVO_HISTORICO", historico):
+            assert web.get("/api/relatorio").get_json()["prontos"] == 1
+            web.post("/api/tribunal", json={"sigla": "TRF1"})
+            assert web.get("/api/relatorio").get_json()["prontos"] == 1
+            with mock.patch.object(robo, "SERVIDOR", True):  # servidor: sem filtro
+                assert web.get("/api/relatorio").get_json()["prontos"] == 2
+    com_chave(corpo)
+
+
+def test_ia_nao_le_pastas_do_trf1():
+    def corpo(web, arquivo):
+        lidas = []
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        with mock.patch.object(robo, "IA", True), mock.patch.object(robo, "ler_com_ia", lambda *a, **k: lidas.append(a)), \
+             mock.patch.object(robo, "pastas_de_clientes", lambda r: ["x"]):
+            app_web.ler_pendentes_ia()
+        assert lidas == []
+    com_chave(corpo)
 
 
 if __name__ == "__main__":
