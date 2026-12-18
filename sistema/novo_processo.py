@@ -459,7 +459,11 @@ def escolher_jurisdicao(enderecamento, jurisdicoes):
     """'...JUIZADO ESPECIAL ... DA COMARCA DE CÁCERES' -> 'CÁCERES JUIZADOS'. Acha a comarca (o nome da jurisdição
     sem JUIZADOS/CÍVEL/...) no endereçamento e, na família dela, a que combina: juizado, criminal, saúde ou cível."""
     junto = comparavel("texto", enderecamento).replace(" ", "")  # o PDF quebra palavras ("C UIABÁ")
-    busca = junto.split("COMARCADE", 1)[1][:40] if "COMARCADE" in junto else junto
+    busca = junto  # o TRF1 diz "SUBSEÇÃO JUDICIÁRIA [FEDERAL] DE X"; TJMT: "COMARCA DE X" (tem prioridade)
+    for marca in ("COMARCADE", "SUBSECAOJUDICIARIAFEDERALDE", "SUBSECAOJUDICIARIADE"):
+        if marca in junto:
+            busca = junto.split(marca, 1)[1][:40]
+            break
     familias = {}
     for j in jurisdicoes:
         p = j.split()
@@ -482,6 +486,25 @@ def primeiro_documento(trecho, digitos):
         if len(d) == digitos and (cpf_valido(d) if digitos == 11 else cnpj_valido(d)):
             return formatar_documento(d)
     return None
+
+
+def reus_da_inicial(trecho):
+    """Os réus do trecho que começa no nome do 1º (depois de "em desfavor de"): [(nome, documento ou None)]. O trecho
+    acaba em "o que faz pelos motivos" (ou "pelos motivos de fato", ou 3000 caracteres); os réus se separam por
+    ", e" + nome em maiúsculas; o nome vai até a primeira vírgula; o documento é o do próprio pedaço."""
+    fim = re.search(r"o que faz pelos motivos|pelos motivos de fato", trecho, re.I)
+    trecho = trecho[:fim.start() if fim and fim.start() < 3000 else 3000]
+    reus = []
+    for pedaco in re.split(r",\s+e\s+(?=[A-ZÀ-Ú]{2})", trecho):
+        documento = (achar_documento(r"\[CNPJ\s*\]", pedaco) or achar_documento(r"\[CPF\s*\]", pedaco)
+                     or primeiro_documento(pedaco, 14) or primeiro_documento(pedaco, 11))
+        reus.append((pedaco.split(",", 1)[0].strip(), documento))
+    return reus
+
+
+def achar_documento(marca, onde):
+    m = re.search(marca + r"\s*sob o n\S*\s*(\d[\d./\s-]{10,20}\d)", onde, re.I)
+    return re.sub(r"\s", "", m[1]) if m else None
 
 
 def identificar(texto, nome_arquivo):
@@ -597,6 +620,17 @@ def identificar(texto, nome_arquivo):
         "pedido de liminar ou antecipação de tutela": "SIM" if pede_tutela else "NÃO",
         "segredo de justiça": "SIM" if "segredo de justiça" in minusculo or "sigilo" in minusculo else "NÃO",
     }
+    if TRIBUNAL["varios_reus"] and reu:  # TRF1: vários réus, AUTOR/REU e Juízo 100% digital
+        for n, (nome_reu, doc) in enumerate(reus_da_inicial(depois[reu.start(1):]), 1):
+            sufixo = "" if n == 1 else f" {n}"
+            busca = orgao_publico(nome_reu)
+            dados[f"entidade{sufixo}"], dados[f"cnpj{sufixo}"] = nome_reu, None if busca else doc
+            if n > 1:
+                dados[f"pessoa passivo{sufixo}"] = identificar_pessoa(nome_reu, doc)
+            if busca:
+                motivos[f"cnpj{sufixo}"] = f"órgão público do TRF1: o robô pesquisa pelo nome '{busca}'"
+        dados["tipo ativo"], dados["tipo passivo"], dados["juízo 100% digital"] = "AUTOR", "REU", "SIM"
+        motivos["tipo ativo"] = motivos["tipo passivo"] = "no TRF1 é sempre AUTOR e REU"
     return dados, motivos
 
 

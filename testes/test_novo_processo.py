@@ -1344,6 +1344,45 @@ def test_sem_escritorio_json_tjmt_volta_as_regras_de_fabrica():
         assert {n: getattr(robo, n) for n in REGRAS_DO_ESCRITORIO} == fabrica
 
 
+TEXTO_TRF1 = ("EXCELENTÍSSIMA SENHORA DOUTORA JUÍZA FEDERAL DO JUIZADO ESPECIAL CÍVEL DA SUBSEÇÃO JUDICIÁRIA FEDERAL "
+              "DE CÁCERES ESTADO DE MATO GROSSO FULANA DE TAL SOUZA, brasileira, ... inscrita no Cadastro Pessoas Físicas "
+              "[CPF] sob o nº 529.982.247-25, residente e domiciliada na Rua Um, n° 1, Bairro Centro, Cáceres/Mato Grosso, "
+              "Código Endereçamento Postal [CEP]: 78200-000, ... propor AÇÃO DECLARATÓRIA INEXISTÊNCIA DE DÉBITO em desfavor "
+              "de ASSOCIAÇÃO EXEMPLO DE APOSENTADOS [AEA], pessoa jurídica de direito privado, inscrita no Cadastro Nacional "
+              "Pessoas Jurídicas [CNPJ] sob o nº 11.222.333/0001-81, com endereço na Rua Dois, e INSTITUTO NACIONAL DO "
+              "SEGURO SOCIAL [INSS], Autarquia Federal, inscrita no Cadastro Nacional Pessoas Jurídicas [CNPJ] sob o n° "
+              "29979.036.0442-70, com endereço na Avenida Três, o que faz pelos motivos ... a Requerente ... justiça "
+              "gratuita ... Do Valor da Causa Dá-se ... o valor de R$ 8.000,00 [Oito mil reais]")
+MAPA_TRF1 = {"DIREITO DO CONSUMIDOR": {"jurisdicoes": {"CÁCERES": ["JEF"], "CUIABÁ": ["JEF"]},
+                                       "classes": {"JEF": ["PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)"]}}}
+
+
+def test_inicial_do_trf1_com_dois_reus():
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        with mock.patch.object(robo, "mapa_pje", lambda: MAPA_TRF1):
+            d, motivos = robo.identificar(TEXTO_TRF1, "X.pdf")
+    assert d["nome completo"] == "FULANA DE TAL SOUZA" and d["cpf"] == "529.982.247-25"
+    assert d["jurisdição"] == "CÁCERES" and d["valor da causa"] == "8.000,00"
+    assert (d["entidade"], d["cnpj"]) == ("ASSOCIAÇÃO EXEMPLO DE APOSENTADOS [AEA]", "11.222.333/0001-81")
+    assert d["entidade 2"] == "INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]" and d["cnpj 2"] is None
+    assert d["pessoa passivo 2"] == "ÓRGÃO PÚBLICO" and "INSTITUTO NACIONAL SEGURO SOCIAL" in motivos["cnpj 2"]
+    assert (d["tipo ativo"], d["tipo passivo"], d["juízo 100% digital"]) == ("AUTOR", "REU", "SIM")
+
+
+def test_inicial_do_trf1_com_tres_reus():
+    tres = TEXTO_TRF1.replace(", o que faz", ", e UNIÃO FEDERAL, pessoa jurídica de direito público, o que faz")
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        d, _ = robo.identificar(tres, "X.pdf")
+    assert d["entidade 3"] == "UNIÃO FEDERAL" and d["pessoa passivo 3"] == "ÓRGÃO PÚBLICO"
+
+
+def test_tjmt_continua_com_um_reu():
+    d, _ = robo.identificar(TEXTO_TRF1, "X.pdf")  # chave em TJMT
+    assert "entidade 2" not in d and "juízo 100% digital" not in d and d.get("tipo ativo") != "AUTOR"
+
+
 if __name__ == "__main__":
     testes =[f for n, f in sorted(globals().items()) if n.startswith("test_")]
     for t in testes:
