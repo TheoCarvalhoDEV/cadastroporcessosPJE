@@ -60,7 +60,7 @@ outra sala: tudo o que é de um tribunal fica separado do outro.
 | Juízo 100% digital | Não existe | Pergunta "Deseja solicitar juízo 100% digital?" (Sim/Não), com Sim marcado nos prints |
 | Endereçamento da inicial | "... COMARCA DE CÁCERES" | "... SUBSEÇÃO JUDICIÁRIA DE CÁCERES" (Justiça Federal) |
 | Listas (matéria, jurisdição, competência, classe) | `mapa_pje.json` já lido | Ainda não lidas |
-| Réus | Um só | Um ou mais (varia). Exemplo real: uma associação (APDAP) **e** o INSS |
+| Réus | Um só | Um ou mais (varia). Exemplo real: uma associação **e** o INSS |
 | Órgão público no "Associar parte" | Jurídica + Órgão público "Sim" + **busca pelo CNPJ** | Jurídica + Órgão público "Sim" + **busca pelo Nome** (botão PESQUISAR). O PJe avisa: "As principais entidades já se encontram cadastradas no sistema com o CNPJ nacional, tais como UNIÃO FEDERAL, INSS, FAZENDA NACIONAL, CEF, IBAMA, ENTIDADES DE ENSINO e etc" |
 
 A janela de vincular parte ("1 Passo → Tipo de Vinculação") é a mesma nos dois, e as outras telas foram tratadas
@@ -107,7 +107,7 @@ cadastro real confirmam isso.
   escolhida, a lista do TRF1 aparece vazia com um aviso para escolher a pasta, e nunca mostra a pasta do TJMT.
 
 ### Leitura da inicial no TRF1
-Modelo de referência: uma inicial real que o escritório mandou de exemplo (associação APDAP + INSS, Juizado
+Modelo de referência: uma inicial real que o escritório mandou de exemplo (uma associação + INSS, Juizado
 Especial Cível federal de Cáceres, dezembro de 2026), que fica só no computador do escritório: o repositório é
 público e não recebe nome nem dados de cliente. Ela segue o modelo do TJMT na qualificação da autora (nome logo depois de "ESTADO DE MATO
 GROSSO", "[CPF] sob o nº", endereço até "[CEP]"), no "em desfavor de", no valor da causa e na justiça gratuita.
@@ -160,7 +160,7 @@ como TJMT. (Decisão do construtor.)
   tribunal; o tipo da parte AUTOR/REU; o endereçamento "SUBSEÇÃO JUDICIÁRIA FEDERAL"; o campo Juízo 100% digital;
   a leitura de dois e de três réus; o INSS reconhecido como órgão público pelo nome.
 - A inicial de exemplo lida pelo Autus com a chave em TRF1 mostra na ficha: a autora com CPF e endereço, Réu 1
-  APDAP (Jurídica, com o CNPJ da peça), Réu 2 INSS (órgão público, sem CNPJ), AUTOR/REU, o valor da causa e a
+  uma associação (Jurídica, com o CNPJ da peça), Réu 2 INSS (órgão público, sem CNPJ), AUTOR/REU, o valor da causa e a
   justiça gratuita. Conferido no computador do escritório, sem copiar a inicial para o repositório.
 - Um cadastro real no TRF1, acompanhado pelo escritório, terminando em rascunho.
 

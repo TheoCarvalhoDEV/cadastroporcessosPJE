@@ -57,7 +57,7 @@ Quem executa lê os dois documentos.
   que **não** podem ser tocadas. Crie uma cópia separada a partir do commit atual (use
   superpowers:using-git-worktrees):
   `git worktree add ../Autus-trf1 -b trf1-chave 6cf7742`
-- [ ] **Passo 2: Python dos testes.** Em `C:\Users\assis\AppData\Local\Temp\claude\s\809858566976\scratchpad`, rode
+- [ ] **Passo 2: Python dos testes.** Em `<pasta temporária>`, rode
   `python -m venv --system-site-packages venv` e depois
   `venv\Scripts\python -m pip install google-cloud-secret-manager`. Use esse Python em todos os testes.
 - [ ] **Passo 3: Ponto de partida.** Dentro de `../Autus-trf1/testes`, rode os dois arquivos de teste. Esperado:
@@ -516,7 +516,7 @@ Teste em `testes/test_app_web.py`.
   `test_porteiro`, `test_servidor`). Esperado: todos passam.
 - [ ] **Passo 2: Revisão do ramo inteiro.** Use superpowers:requesting-code-review ou o agente `ecc:python-reviewer`
   sobre `git diff 6cf7742...trf1-chave` e corrija o que for CRITICAL ou HIGH.
-- [ ] **Passo 3: TJMT sem mudança.** Com a chave em TJMT, leia 3 pastas reais de `C:\Users\assis\Desktop\CADASTRO`,
+- [ ] **Passo 3: TJMT sem mudança.** Com a chave em TJMT, leia 3 pastas reais de `<pasta de cadastros>`,
   só lendo. Esperado: as fichas iguais às do ramo de partida (compare `GET /api/clientes/<nome>` antes e depois).
 - [ ] **Passo 4: Inicial de exemplo.** Com o usuário, ponha a inicial de exemplo numa pasta de clientes do TRF1 e
   confira a ficha contra o item "Como saber que deu certo" do desenho.
