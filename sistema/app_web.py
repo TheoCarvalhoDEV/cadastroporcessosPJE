@@ -526,6 +526,9 @@ def clientes():
     return jsonify(clientes=lista, raiz=raiz())
 
 
+REU_EXTRA = re.compile(r"entidade ([2-9]|\d\d+)")  # nome do réu 2, 3...
+
+
 def campos_da_ficha(valores):
     """CAMPOS e, no TRF1, o Juízo 100% digital e os réus 2, 3... (todo `entidade N` que aparece em `valores`, mesmo
     vazio: réu tirado ainda pode ser visto e posto de volta)."""
@@ -533,7 +536,7 @@ def campos_da_ficha(valores):
     if robo.TRIBUNAL["juizo_digital"]:
         campos.append(("juízo 100% digital", "Juízo 100% digital"))
     if robo.TRIBUNAL["varios_reus"]:
-        for n in sorted(int(m[1]) for c in valores if (m := re.fullmatch(r"entidade (\d+)", c)) and int(m[1]) >= 2):
+        for n in sorted(int(c.split()[1]) for c in valores if REU_EXTRA.fullmatch(c)):
             c_pessoa, c_nome, c_doc = robo.chaves_do_reu(n)
             campos += [(c_nome, f"Réu {n}: nome"), (c_doc, f"Réu {n}: CPF/CNPJ"), (c_pessoa, f"Réu {n}: tipo de pessoa")]
     return campos
@@ -609,8 +612,9 @@ def corrigir(nome):
     campos = campos_para_corrigir(robo.valores_para_corrigir(pasta))
     nomes = {c["chave"]: c["nome"] for c in campos}
     do_form = {c: str(form.get(c, "")).strip() for c in nomes}
-    tirados = {c for k, v in do_form.items() if (m := re.fullmatch(r"entidade (\d+)", k)) and not v
-               for c in robo.chaves_do_reu(int(m[1]))}  # réu sem nome foi tirado: o resto dele não conta
+    sem_nome = [k for k, v in do_form.items() if REU_EXTRA.fullmatch(k) and not v]  # réu 2, 3... tirado na ficha
+    tirados = {c for k in sem_nome for c in robo.chaves_do_reu(int(k.split()[1]))}  # o resto dele não conta
+    novas.update({k: "" for k in sem_nome})  # grava a retirada: senão o réu volta da inicial
     for campo in campos:
         chave = campo["chave"]
         if chave in tirados:
@@ -623,6 +627,8 @@ def corrigir(nome):
         problema = (campo["diverge"] or campo["falta"]) and not campo["corrigido"]
         if valor and (campo["corrigido"] or problema or valor != (campo["docx"] or campo["inicial"])):
             novas[chave] = valor
+        elif REU_EXTRA.fullmatch(chave) and valor:
+            novas[chave] = valor  # réu posto de volta com o nome da inicial: tem de vencer o "" gravado ao tirá-lo
         erro = robo.erro_no_valor(chave, valor) if valor else ("obrigatório" if chave in robo.CAMPOS_OBRIGATORIOS else "")
         if erro:
             erros.append(f"{nomes[chave]}: {erro}")

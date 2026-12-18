@@ -665,6 +665,36 @@ def test_corrigir_reu_2_confere_o_cnpj():
     com_chave(corpo)
 
 
+def test_tirar_e_repor_reu_2_fica_gravado():
+    def corpo(web, arquivo):
+        pasta, gravado = tempfile.mkdtemp(), []
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        base = {"matéria": "DIREITO CIVIL", "jurisdição": "CUIABÁ CÍVEL", "classe judicial": "PROCEDIMENTO COMUM CÍVEL (7)",
+                "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "nome completo": "FULANA DE TAL",
+                "cpf": "111.444.777-35", "tipo passivo": "RÉU", "justiça gratuita": "SIM", "valor da causa": "1.000,00",
+                "pedido de liminar ou antecipação de tutela": "NÃO", "segredo de justiça": "NÃO",
+                "entidade": "INSS", "pessoa passivo": "ÓRGÃO PÚBLICO", "juízo 100% digital": "SIM"}
+        with mock.patch.object(app_web, "pasta_do_cliente", lambda n: pasta), \
+             mock.patch.object(robo, "valores_para_corrigir", lambda p: VALORES_COM_REU_2), \
+             mock.patch.object(robo, "salvar_correcoes", lambda p, c: gravado.append(c)):
+            r = web.post("/api/clientes/Fulana/corrigir", json={**base, "entidade 2": "", "cnpj 2": "11.222.333/0001-80"})
+            assert r.status_code == 200, r.get_json()
+            assert gravado[-1]["entidade 2"] == "" and "cnpj 2" not in gravado[-1] and "pessoa passivo 2" not in gravado[-1]
+            assert robo.erro_no_valor("entidade 2", "") == ""  # preparar aceita a correção vazia
+            r = web.post("/api/clientes/Fulana/corrigir", json={**base, "entidade 2": "EMPRESA X", "pessoa passivo 2": "JURÍDICA",
+                                                                  "cnpj 2": "11.222.333/0001-81"})
+            assert r.status_code == 200 and gravado[-1]["entidade 2"] == "EMPRESA X", gravado[-1]
+        with mock.patch.object(robo, "SERVIDOR", False):
+            web.post("/api/tribunal", json={"sigla": "TJMT"})
+        with mock.patch.object(app_web, "pasta_do_cliente", lambda n: pasta), \
+             mock.patch.object(robo, "valores_para_corrigir", lambda p: {}), \
+             mock.patch.object(robo, "salvar_correcoes", lambda p, c: gravado.append(c)):
+            gravado.clear()
+            web.post("/api/clientes/Fulana/corrigir", json={**base, "pessoa passivo": "JURÍDICA", "cnpj": "11.222.333/0001-81", "entidade 2": ""})
+            assert gravado and all(v for v in gravado[-1].values())  # TJMT nunca grava vazio
+    com_chave(corpo)
+
+
 if __name__ == "__main__":
     testes = [f for n, f in sorted(globals().items()) if n.startswith("test_")]
     for t in testes:
