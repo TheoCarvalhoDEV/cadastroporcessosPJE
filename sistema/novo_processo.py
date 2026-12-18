@@ -864,7 +864,8 @@ def valores_para_corrigir(pasta):
     caminho_docx, inicial, _ = arquivos_da_pasta(pasta)
     do_docx, da_inicial, correcoes = ler_docx(caminho_docx), dados_da_inicial(inicial), ler_correcoes(pasta)
     base = {**{k: v for k, v in da_inicial.items() if v}, **{k: v for k, v in do_docx.items() if v}}
-    base = {**base, **correcoes}  # réu acrescentado ou tirado na ficha
+    # réu acrescentado ou tirado na ficha (só o nome dos réus 2, 3...: no TJMT a sugestão continua a de sempre)
+    base = {**base, **{k: v for k, v in correcoes.items() if re.fullmatch(r"entidade ([2-9]|\d\d+)", k)}}
     for c_pessoa, c_nome, c_doc in pessoas_do_processo(base):  # sugestão do tipo de pessoa (vai na coluna "inicial")
         da_inicial.setdefault(c_pessoa, identificar_pessoa(base.get(c_nome), base.get(c_doc)))
     return {c: (do_docx.get(c, ""), da_inicial.get(c) or "", correcoes.get(c, ""))

@@ -151,6 +151,14 @@ def test_valores_para_corrigir():
     assert valores["cnpj"] == ("", "", "")
 
 
+def test_tjmt_sugestao_do_tipo_de_pessoa_nao_usa_a_correcao():
+    """Como era antes da chave: a coluna "inicial" do tipo de pessoa vem só do .docx e da inicial."""
+    pasta = pasta_de_cliente(OBRIGATORIOS | {"entidade": "BANCO X"})
+    robo.salvar_correcoes(pasta, {"cnpj": "11.222.333/0001-81"})
+    with mock.patch.object(robo, "dados_da_inicial", lambda c: {}):  # inicial sem documentos
+        assert robo.valores_para_corrigir(pasta)["pessoa passivo"] == ("", "", "")
+
+
 # ---------- inicial sem .docx e documento x tipo de pessoa ----------
 
 TEXTO_INICIAL = ("EXCELENTÍSSIMO SENHOR DOUTOR JUIZ DE DIREITO DA VARA ESPECIALIZADA DA FAZENDA PÚBLICA DA COMARCA DE "
