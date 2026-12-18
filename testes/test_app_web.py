@@ -572,6 +572,35 @@ def test_salvar_ajustes_no_trf1_nao_mexe_nas_regras_do_tjmt():
     com_chave(corpo)
 
 
+def test_salvar_ajustes_no_tjmt_nao_ganha_orgaos_publicos():
+    def corpo(web, arquivo):
+        pasta = tempfile.mkdtemp()
+        assert salvar(web, pasta_clientes=pasta).status_code == 200
+        assert salvar(web, pasta_clientes=pasta, orgaos_publicos={}).status_code == 200
+        assert salvar(web, pasta_clientes=pasta, orgaos_publicos={"INSS": "INSTITUTO NACIONAL SEGURO SOCIAL"}).status_code == 200
+        with open(arquivo, encoding="utf-8") as f:
+            assert "orgaos_publicos" not in json.load(f)
+    com_chave(corpo)
+
+
+def test_corrigir_no_tjmt_ignora_reu_3():
+    def corpo(web, arquivo):
+        pasta, gravado = tempfile.mkdtemp(), []
+        form = {"matéria": "DIREITO CIVIL", "jurisdição": "CUIABÁ CÍVEL", "classe judicial": "PROCEDIMENTO COMUM CÍVEL (7)",
+                "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "nome completo": "FULANA DE TAL",
+                "cpf": "111.444.777-35", "tipo passivo": "RÉU", "justiça gratuita": "SIM", "valor da causa": "1.000,00",
+                "pedido de liminar ou antecipação de tutela": "NÃO", "segredo de justiça": "NÃO",
+                "entidade": "ESTADO DE MATO GROSSO", "pessoa passivo": "JURÍDICA", "cnpj": "03.507.415/0001-44",
+                "entidade 3": "EMPRESA Z", "pessoa passivo 3": "JURÍDICA", "cnpj 3": "11.222.333/0001-81"}
+        with mock.patch.object(app_web, "pasta_do_cliente", lambda n: pasta), \
+             mock.patch.object(robo, "valores_para_corrigir", lambda p: {}), \
+             mock.patch.object(robo, "salvar_correcoes", lambda p, c: gravado.append(c)):
+            r = web.post("/api/clientes/Fulana/corrigir", json=form)
+            assert r.status_code == 200, r.get_json()
+            assert gravado and not any("3" in c for c in gravado[-1]), gravado[-1]
+    com_chave(corpo)
+
+
 def test_pasta_do_trf1():
     def corpo(web, arquivo):
         pasta_tjmt = tempfile.mkdtemp()

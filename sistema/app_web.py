@@ -371,6 +371,8 @@ def com_regras_do_tribunal(novo):
         novo["tribunal"] = sigla
     elif "tribunal" in antigo:
         novo["tribunal"] = antigo["tribunal"]
+    if sigla == "TJMT":
+        novo.pop("orgaos_publicos", None)  # o TJMT não tem órgãos públicos: o arquivo dele não ganha a chave
     if todos:
         novo["tribunais"] = todos
     return novo

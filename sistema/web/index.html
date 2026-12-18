@@ -1242,7 +1242,7 @@ function desenharFaixas() {
     : [h("b", {}, "Sem conexão com o programa."), " Confira se ele está aberto (Abrir cadastro.bat). A página tenta de novo sozinha."]);
   $("#faixa-offline").hidden = navigator.onLine;
   // pulou o primeiro acesso sem o login do PJe: lembra aqui, sem prender a pessoa no assistente (nos Ajustes o cartão já diz)
-  $("#faixa-login").hidden = !cfg || !$("#tela-config").hidden || loginPronto();
+  $("#faixa-login").hidden = !cfg || !$("#tela-config").hidden || noTRF1() || loginPronto();  // TRF1 entra com o certificado: sem "falta o login"
   const mini = $("#robo-mini");
   mini.hidden = !(est.tarefa && !p && vista === "ficha" && !semConexao);
   if (!mini.hidden) {
@@ -2552,7 +2552,7 @@ let assist = null, testeDesde = 0;
 const refTeste = {};  // o relógio e a barra de "Entrando no PJe com este login…" (mudam a cada consulta do estado)
 const PASSOS_ASS = ["Escritório", "Login do PJe", "Pasta do cliente", "Tudo pronto"];
 // com o certificado (só modo local) o robô entra pelo PJeOffice sem CPF e senha; o código de 6 números o PJe pede igual
-const loginPronto = () => noTRF1() || !!(cfg.pje.tem_totp && (cfg.login_certificado || (cfg.pje.cpf && cfg.pje.tem_senha)));  // TRF1: sempre o certificado
+const loginPronto = () => !!(cfg.pje.tem_totp && (cfg.login_certificado || (cfg.pje.cpf && cfg.pje.tem_senha)));
 const precisaAssistente = () => !cfg.assistente_feito && !loginPronto();
 function abrirAssistente(passo = 1, modo = "primeiro") {
   assist = { passo, modo, codigo: cfg.pje.tem_totp ? "celular" : null, msg: "", testando: false, falhou: false };
@@ -3523,12 +3523,14 @@ async function salvarConfig() {
   const corpo = { ...resto,
     rotulos_docx: Object.fromEntries(rotulos.filter(r => r.rotulo.trim() && r.campo).map(r => [r.rotulo.trim().toLowerCase(), r.campo])),
     partes_conhecidas: Object.fromEntries(partes.filter(p => p.nome.trim()).map(p => [p.nome.trim().toUpperCase(), p.cnpj])),
-    orgaos_publicos: Object.fromEntries(orgaos.filter(o => o.nome.trim() && o.busca.trim()).map(o => [o.nome.trim().toUpperCase(), o.busca.trim().toUpperCase()])),  // linha pela metade não vale
     cnpj_sempre: partes.filter(p => p.nome.trim() && p.quando === "sempre").map(p => p.nome.trim().toUpperCase()),
     dicionario: dicionario.filter(t => t.frases.trim() || t.assunto.trim() || t.materia).map(t => ({
       frases: t.frases.split(";").map(f => f.trim()).filter(Boolean), assunto: t.assunto.trim(), materia: t.materia })),
     padrao: Object.fromEntries(Object.entries(cfg.padrao).filter(([, v]) => v)),
     padrao_sempre: (cfg.padrao_sempre || []).filter(c => cfg.padrao[c]), pje: pjeDigitado };
+  delete corpo.orgaos_publicos;  // vem do cfg; só o TRF1 manda a lista editada (TJMT não tem órgãos públicos)
+  if (noTRF1()) corpo.orgaos_publicos = Object.fromEntries(orgaos.filter(o => o.nome.trim() && o.busca.trim())  // linha pela metade não vale
+    .map(o => [o.nome.trim().toUpperCase(), o.busca.trim().toUpperCase()]));
   await api("/api/escritorio", corpo);
   await carregarEscritorio();
 }
