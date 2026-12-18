@@ -123,7 +123,7 @@ no repositório.
   órgão público) quem já está vinculado, como faz hoje com um.
 - **Órgãos públicos do TRF1.** Uma lista em Ajustes (TRF1), que já vem com UNIÃO FEDERAL, INSS, FAZENDA NACIONAL,
   CEF e IBAMA (as que o próprio PJe cita), cada uma com o nome que o robô digita na busca, e que o escritório
-  pode aumentar. O INSS é pesquisado como **"INSTITUTO NACIONAL SEGURO SOCIAL"** (sem o "DO"), como o
+  pode aumentar. O INSS é pesquisado como **"INSTITUTO NACIONAL DO SEGURO SOCIAL"** (com o "DO"; corrigido em 18/12/2026: sem o DO o PJe não acha), como o
   escritório informou. Os nomes de busca dos outros órgãos são conferidos na leitura das telas. Um réu cujo nome bate com um desses ("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]" bate com INSS)
   vira órgão público. O CNPJ da peça é ignorado nesse caso, porque o PJe usa o CNPJ nacional. O robô pesquisa pelo
   nome e escolhe o resultado que bate. Com nenhum ou mais de um resultado, pausa mostrando a lista para escolher.

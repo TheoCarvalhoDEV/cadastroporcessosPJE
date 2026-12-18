@@ -577,7 +577,7 @@ def test_salvar_ajustes_no_tjmt_nao_ganha_orgaos_publicos():
         pasta = tempfile.mkdtemp()
         assert salvar(web, pasta_clientes=pasta).status_code == 200
         assert salvar(web, pasta_clientes=pasta, orgaos_publicos={}).status_code == 200
-        assert salvar(web, pasta_clientes=pasta, orgaos_publicos={"INSS": "INSTITUTO NACIONAL SEGURO SOCIAL"}).status_code == 200
+        assert salvar(web, pasta_clientes=pasta, orgaos_publicos={"INSS": "INSTITUTO NACIONAL DO SEGURO SOCIAL"}).status_code == 200
         with open(arquivo, encoding="utf-8") as f:
             assert "orgaos_publicos" not in json.load(f)
     com_chave(corpo)

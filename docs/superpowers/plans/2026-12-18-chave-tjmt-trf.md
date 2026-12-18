@@ -26,7 +26,7 @@ Quem executa lê os dois documentos.
   URLs e mesmos resultados. Todo teste que já existe continua passando sem mudar o que ele afirma.
 - A chave só existe no modo local (`robo.SERVIDOR` falso). No servidor, tudo fica como hoje.
 - Siglas: `"TJMT"` e `"TRF1"`. Nome na tela: `"TJMT 1º grau"` e `"TRF1 1º grau"`.
-- Busca do INSS no PJe do TRF1: `"INSTITUTO NACIONAL SEGURO SOCIAL"` (sem o "DO").
+- Busca do INSS no PJe do TRF1: `"INSTITUTO NACIONAL DO SEGURO SOCIAL"` (com o "DO"; corrigido em 18/12/2026: sem o DO o PJe não acha).
 - Juízo 100% digital: chave do campo `"juízo 100% digital"`, valores `"SIM"`/`"NÃO"`, padrão `"SIM"`, só no TRF1.
 - Tipo da parte no TRF1: `"AUTOR"` (ativo) e `"REU"` (passivo), sem acento, como a lista do PJe.
 - Testes: sem pytest. Dentro de `testes/`, rode `python test_novo_processo.py` e `python test_app_web.py`. Cada

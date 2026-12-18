@@ -467,6 +467,9 @@ def escolher_jurisdicao(enderecamento, jurisdicoes):
     familias = {}
     for j in jurisdicoes:
         p = j.split()
+        if m := re.fullmatch(r"Subseção Judiciária de (.+?)(?:-[A-Z]{2})?", j):  # TRF1: "Subseção Judiciária de Cáceres-MT"
+            familias.setdefault(m[1], []).append(j)  # "Seção Judiciária de Mato Grosso" fica inteira: "MATO GROSSO" não rouba o par
+            continue
         familias.setdefault(" ".join(p[:-1]) if len(p) > 1 and p[-1] in SUFIXOS_JURISDICAO else j, []).append(j)
     achadas = [b for b in familias if comparavel("texto", b).replace(" ", "") in busca]
     if not achadas:
@@ -568,11 +571,14 @@ def identificar(texto, nome_arquivo):
     pistas = radicais(enderecamento) | radicais(acao) | ({"FAZEND", "PUBLIC"} if reu_publico else set())
     jurisdicao = ou_padrao("jurisdição", escolher_jurisdicao(enderecamento, {j for m in mapa.values() for j in m["jurisdicoes"]}),
                            f'endereçamento: "...{" ".join(enderecamento.split()[-12:])}"')
-    competencias = sorted({c for m in mapa.values() for c in m["jurisdicoes"].get(jurisdicao, [])})
+    def competencias_de(m):  # TRF1 não tem Competência: a jurisdição vem com [] e as classes ficam em ""
+        achadas = m["jurisdicoes"].get(jurisdicao)
+        return [] if achadas is None else achadas or [""]
+    competencias = sorted({c for m in mapa.values() for c in competencias_de(m)} - {""})
     competencia = ou_padrao("competência", mais_parecida(competencias, pistas),
                             "a que mais combina com o endereçamento" + (" e o réu público" if reu_publico else ""))
-    classes = sorted({k for m in mapa.values() if competencia in m["jurisdicoes"].get(jurisdicao, [])
-                      for k in m["classes"].get(competencia, [])})
+    chave = competencia or ""
+    classes = sorted({k for m in mapa.values() if chave in competencias_de(m) for k in m["classes"].get(chave, [])})
     classe = ou_padrao("classe judicial", mais_parecida(classes, pistas),
                        f'a que mais combina com a ação: "{" ".join(acao.split()[-12:])}"' if acao.strip()
                        else "a que mais combina com o endereçamento")
@@ -580,8 +586,7 @@ def identificar(texto, nome_arquivo):
     # competência e classe, a única ou a que mais combina com a competência (Família e Sucessões -> DIREITO CIVIL > FAMÍLIA)
     texto_parecido = " " + parecido(texto) + " "
     termo = next((t for t in DICIONARIO if all(f" {parecido(f)} " in texto_parecido for f in t["frases"])), {})
-    possiveis = [m for m, v in mapa.items() if competencia in v["jurisdicoes"].get(jurisdicao, [])
-                 and classe in v["classes"].get(competencia, [])]
+    possiveis = [m for m, v in mapa.items() if chave in competencias_de(v) and classe in v["classes"].get(chave, [])]
     palpite = possiveis[0] if len(possiveis) == 1 else mais_parecida(possiveis, pistas | radicais(competencia or ""))
     dicio = f'dicionário: "{"; ".join(termo["frases"])}"' if termo else ""
     materia = ou_padrao("matéria", termo.get("materia") or palpite, dicio if termo.get("materia") else
@@ -624,11 +629,11 @@ def identificar(texto, nome_arquivo):
         for n, (nome_reu, doc) in enumerate(reus_da_inicial(depois[reu.start(1):]) if reu else [], 1):
             sufixo = "" if n == 1 else f" {n}"
             busca = orgao_publico(nome_reu)
-            dados[f"entidade{sufixo}"], dados[f"cnpj{sufixo}"] = nome_reu, None if busca else doc
+            dados[f"entidade{sufixo}"], dados[f"cnpj{sufixo}"] = nome_reu, doc and formatar_documento(doc)  # órgão público também: o CNPJ escolhe a unidade
             if n > 1:
                 dados[f"pessoa passivo{sufixo}"] = identificar_pessoa(nome_reu, doc)
             if busca:
-                motivos[f"cnpj{sufixo}"] = f"órgão público do TRF1: o robô pesquisa pelo nome '{busca}'"
+                motivos[f"cnpj{sufixo}"] = f"órgão público do TRF1: o robô pesquisa pelo nome '{busca}' e escolhe a linha do CNPJ"
         dados["tipo ativo"], dados["tipo passivo"], dados["juízo 100% digital"] = "AUTOR", "REU", "SIM"
         motivos["tipo ativo"] = motivos["tipo passivo"] = "no TRF1 é sempre AUTOR e REU"
     return dados, motivos
@@ -996,6 +1001,15 @@ def gravar_config(config):
 
 ERRO_LOGIN = "#input-error, #input-error-otp-code, .kc-feedback-text, .alert-error, #mensagemErroLogin, .rich-messages"
 ERRO_NA_TELA = ".rich-messages, .alert-danger"  # os avisos do PJe nas telas do cadastro
+# órgão público do TRF1 (pesquisa pelo nome; telas lidas em 18/12/2026)
+SEL_ORGAO_NOME = "input[id$=':preCadastroPessoaFisica_nomePJ']"
+SEL_ORGAO_PESQUISAR = "input[id$=':btnPesquisarOrgaoPublico']"
+SEL_ORGAO_RESULTADO = "[id='preCadastroPessoaFisicaForm:orgaoPublicoList'] tbody tr"  # 5 por página; o CNPJ é a última célula
+SEL_ORGAO_PROXIMA = "[id='preCadastroPessoaFisicaForm:orgaoPublicoListPanel'] .rich-inslider-inc-horizontal"
+# ponytail: o botão de inserir não foi visto no TRF1 (aparece depois de escolher a linha); este é o do TJMT. Confirmar na Tarefa 10.
+SEL_ORGAO_INSERIR = "input[id$=':btnInserirOrgPub']"
+MAX_PAGINAS_ORGAO = 200  # o INSS tem 131 páginas de unidades
+SEL_JUIZO_DIGITAL = "input[id$='solicitadoJuizo100PorCentoDigitalSelectOneRadio:{}']"  # 0 = Sim, 1 = Não (aba Características)
 NOVO_AUTENTICADOR = "#kc-totp-settings-form"  # página do QR: o PJe quer um autenticador novo (pediram 'Configurar novo dispositivo')
 CONFIGURE_NO_ROBO = "Em Configurações > Login do PJe, clique em 'Configurar o código pelo robô'."
 
@@ -1588,13 +1602,62 @@ def escolher_pessoa(d, pessoa):
                    "na ficha do cliente, ou vincule à mão e clique em Continuar.")
 
 
-def parte(d, dados, polo):
-    """Vincula a parte do polo ('A' ativo, 'P' passivo) pelo caminho do tipo de pessoa dela."""
+def orgao_publico_pelo_nome(d, busca, grid, cnpj=None):
+    """TRF1: pesquisa o órgão pelo nome e escolhe a linha. Com `cnpj`, passa as páginas do resultado até a linha desse
+    CNPJ (o INSS tem uma unidade por CNPJ); sem, só vale se o resultado tiver uma linha."""
+    visivel(d, SEL_ORGAO_NOME).fill(busca)
+    clicar(d, SEL_ORGAO_PESQUISAR)
+
+    def linhas():  # [(nome, cnpj, id do rádio)] da página; o CNPJ é a última célula
+        achadas = []
+        for tr in d.query_selector_all(SEL_ORGAO_RESULTADO):
+            celulas = [td.inner_text().strip() for td in tr.query_selector_all("td")]
+            radio = tr.query_selector("div[id$=':radionButtonOrgao']")
+            if len(celulas) >= 3 and radio:
+                achadas.append((celulas[-3], celulas[-1], radio.get_attribute("id")))
+        return achadas
+
+    def total():
+        m = re.search(r"(\d+)\s+resultados?\s+encontrados?", d.inner_text("body"), re.I)
+        return m[1] if m else len(linhas())
+
+    if cnpj:
+        achou = None
+        for _ in range(MAX_PAGINAS_ORGAO):
+            pagina = linhas()
+            achou = next((l for l in pagina if l[1] == cnpj), None)
+            if achou:
+                break
+            clicar(d, SEL_ORGAO_PROXIMA)
+            try:  # na última página a seta não muda nada
+                esperar_ate(lambda: linhas() != pagina, 5)
+            except TempoEsgotado:
+                break
+        if not achou:
+            raise Problema(f"Não achei o CNPJ {cnpj} entre os {total()} resultados de '{busca}'. "
+                           "Escolha o certo, clique em Inserir e depois em Continuar.")
+    else:
+        pagina = linhas()
+        if len(pagina) != 1:
+            nomes = "; ".join(f"{n} ({c})" for n, c, _ in pagina[:10]) or "nenhum resultado"
+            raise Problema(f"A busca '{busca}' trouxe {total()} resultados: {nomes}. "
+                           "Escolha o certo, clique em Inserir e depois em Continuar.")
+        achou = pagina[0]
+    clicar(d, f"[id='{achou[2]}'] a")
+    vincular(d, SEL_ORGAO_INSERIR, grid, cnpj or busca)
+
+
+def parte(d, dados, polo, n=1):
+    """Vincula a parte do polo ('A' ativo, 'P' passivo) pelo caminho do tipo de pessoa dela. `n`: qual réu (TRF1)."""
     grid, c_papel, c_pessoa, c_nome, c_doc = POLOS[polo]
+    if polo == "P":
+        c_pessoa, c_nome, c_doc = chaves_do_reu(n)
     pessoa, nome = dados[c_pessoa], dados[c_nome]
-    doc = re.sub(r"\D", "", dados.get(c_doc, "")) or CNPJ_CONHECIDO.get(nome.upper(), "")  # conferido em preparar()
+    doc = re.sub(r"\D", "", dados.get(c_doc) or "") or CNPJ_CONHECIDO.get(nome.upper(), "")  # conferido em preparar()
+    pelo_nome = pessoa == "ÓRGÃO PÚBLICO" and TRIBUNAL["orgao_pelo_nome"]
+    busca = (orgao_publico(nome) or nome) if pelo_nome else nome  # o nome que o PJe acha, e que a grade mostra
     # a grade mostra "NOME - CPF: 000.000.000-00": procurar pelo documento não depende de como o nome foi escrito
-    procurar = formatar_documento(doc) if doc else "MINISTÉRIO PÚBLICO" if pessoa == "MINISTÉRIO PÚBLICO" else nome
+    procurar = formatar_documento(doc) if doc else "MINISTÉRIO PÚBLICO" if pessoa == "MINISTÉRIO PÚBLICO" else busca
     if ja_vinculado(d, grid, procurar):
         log(f"  {nome} já está no polo {'ativo' if polo == 'A' else 'passivo'}.")
         return
@@ -1604,6 +1667,8 @@ def parte(d, dados, polo):
         pessoa_fisica(d, nome, doc, grid, *((dados.get("endereço", ""), dados.get("raça", "")) if polo == "A" else ("", "")))
     elif pessoa == "ÓRGÃO PÚBLICO":  # Jurídica + órgão público, buscado pelo CNPJ
         clicar(d, "input[id$='isOrgaoPublico1SelectOneRadio:0']")    # Órgão público? Sim
+        if pelo_nome:  # TRF1: não tem busca pelo CNPJ
+            return orgao_publico_pelo_nome(d, busca, grid, formatar_documento(doc) if doc else None)
         digitar(d, "input[id$=':preCadastroPessoaFisica_cnpjPessoaJuridica']", doc)
         clicar(d, "input[id$=':btnPesquisarOrgaoPublico2']")
         clicar(d, "a[id*=':preCadastroPessoaFisica_orgaoPublicoList:0:']")
@@ -1623,6 +1688,12 @@ def parte(d, dados, polo):
         clicar(d, "input[id$=':btnPesquisarEnte']")
         raise Problema(f"Ente ou autoridade pesquisado pelo nome '{nome}'. Escolha o certo na lista, clique em "
                        "Inserir e depois em Continuar.")
+
+
+def partes_passivas(d, dados):
+    """Polo passivo: cada réu (o TRF1 pode ter vários; o TJMT tem um)."""
+    for n in numeros_dos_reus(dados) if TRIBUNAL["varios_reus"] else [1]:
+        parte(d, dados, "P", n)
 
 
 def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
@@ -1738,11 +1809,19 @@ def cadastrar_endereco(d, nome, endereco):
     avisos.append(f"Endereço de {nome} cadastrado no PJe a partir da inicial: {endereco}.")
 
 
+def juizo_digital(d, dados):
+    """Aba Características, só no TRF1: 'Deseja solicitar juízo 100% digital?'"""
+    if TRIBUNAL["juizo_digital"]:
+        sim = dados.get("juízo 100% digital", "SIM").strip().upper().startswith("S")
+        clicar(d, SEL_JUIZO_DIGITAL.format(0 if sim else 1))
+
+
 def caracteristicas(d, dados):
     sim = lambda chave: dados[chave].strip().upper().startswith("S")
     clicar(d, "[id='processoPrioridadeProcesso_lbl']")
     clicar(d, f"input[id$='justicaGratuitaSelectOneRadio:{0 if sim('justiça gratuita') else 1}']")
     clicar(d, f"input[id$='tutelaLiminarSelectOneRadio:{0 if sim('pedido de liminar ou antecipação de tutela') else 1}']")
+    juizo_digital(d, dados)
 
     digitar(d, "input[id$=':valorCausa']", re.sub(r"\D", "", dados["valor da causa"]))  # já conferido em completar_com_inicial()
     clicar(d, "input[id$=':salvaCaracteristicaProcessoButton']")  # sem Salvar a seção não grava
@@ -1989,7 +2068,7 @@ ETAPAS = [  # (nome, função(driver, cliente, refazendo))
     ("Dados iniciais", lambda d, c, r: dados_iniciais(d, c["dados"])),
     ("Assuntos", lambda d, c, r: assunto(d, c["dados"])),
     ("Partes - polo ativo", lambda d, c, r: parte(d, c["dados"], "A")),
-    ("Partes - polo passivo", lambda d, c, r: parte(d, c["dados"], "P")),
+    ("Partes - polo passivo", lambda d, c, r: partes_passivas(d, c["dados"])),
     ("Características", lambda d, c, r: caracteristicas(d, c["dados"])),
     ("Petições e documentos", lambda d, c, r: documentos(d, c["inicial"], c["anexos"], r)),
 ]

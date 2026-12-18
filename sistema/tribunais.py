@@ -13,12 +13,13 @@ def _tribunal(sigla, nome, base, **resto):
 
 TRIBUNAIS = {
     "TJMT": _tribunal("TJMT", "TJMT 1º grau", "https://pje.tjmt.jus.br", mapa="mapa_pje.json", certificado=False,
-                      tipos_parte=None, varios_reus=False, juizo_digital=False, orgaos_padrao={}),
+                      tipos_parte=None, varios_reus=False, juizo_digital=False, orgao_pelo_nome=False, orgaos_padrao={}),
     "TRF1": _tribunal("TRF1", "TRF1 1º grau", "https://pje1g.trf1.jus.br", mapa="mapa_pje_trf1.json",
                       certificado=True, tipos_parte=("AUTOR", "REU"), varios_reus=True, juizo_digital=True,
-                      orgaos_padrao={"INSS": "INSTITUTO NACIONAL SEGURO SOCIAL", "UNIÃO FEDERAL": "UNIÃO FEDERAL",
-                                     "FAZENDA NACIONAL": "FAZENDA NACIONAL", "CEF": "CAIXA ECONÔMICA FEDERAL",
-                                     "IBAMA": "IBAMA"}),
+                      orgao_pelo_nome=True,
+                      orgaos_padrao={"INSS": "INSTITUTO NACIONAL DO SEGURO SOCIAL", "UNIÃO FEDERAL": "UNIÃO FEDERAL",
+                                     "FAZENDA NACIONAL": "UNIAO FEDERAL (FAZENDA NACIONAL)",
+                                     "CEF": "CAIXA ECONOMICA FEDERAL", "IBAMA": "IBAMA"}),
 }
 
 # o que o escritório personaliza e vale só para um tribunal (a Tarefa 2 guarda estas chaves por tribunal)
