@@ -1811,6 +1811,27 @@ def test_trf1_marca_o_endereco_para_usar_no_processo():
     assert rodar("TJMT", marcado=False) == 0  # TJMT: clicar desmarca/dá erro, não mexe
 
 
+def test_alerta_de_excluir_e_recusado():
+    """O robô aceitava todo alerta do navegador, inclusive 'Deseja confirmar a exclusão deste documento anexo?'
+    (18/12/2026, cadastro real no TRF1). Excluir nunca é com ele: recusa."""
+    for msg, aceita in (("Deseja confirmar a exclusão deste documento anexo?", False), ("Deseja excluir o assunto?", False),
+                        ("Remover a parte do processo?", False), ("O aplicativo PJeOffice não está disponível!", True)):
+        dialogo = mock.Mock(message=msg)
+        with mock.patch.object(robo, "alertas", []):
+            robo.responder_alerta(dialogo)
+        assert (dialogo.accept.called, dialogo.dismiss.called) == (aceita, not aceita), msg
+
+
+def test_rascunho_com_mais_documentos_que_a_pasta_pausa():
+    """Retomando o envio: o rascunho tem 10 e a pasta 9. Antes: IndexError (3 tentativas que recarregam a página)."""
+    with mock.patch.object(robo, "documentos_no_rascunho", lambda d: 10):
+        try:
+            robo.documentos(None, "inicial.pdf", [f"DOC 0{i}.pdf" for i in range(1, 9)], refazendo=True)
+            assert False, "devia pausar"
+        except robo.Problema as e:
+            assert "10" in str(e) and "9" in str(e)
+
+
 if __name__ == "__main__":
     testes = [f for n, f in sorted(globals().items()) if n.startswith("test_")]
     for t in testes:

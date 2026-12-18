@@ -939,12 +939,21 @@ def abrir_navegador():
         contexto.grant_permissions(["local-network-access"], origin=origem)
     pagina = contexto.pages[0] if contexto.pages else contexto.new_page()
 
-    def alerta(dialogo):
-        log(f"  Alerta do navegador: {dialogo.message}")
-        alertas.append(dialogo.message)  # o login com certificado só avisa por alerta (ex.: PJeOffice fechado)
-        dialogo.accept()
-    pagina.on("dialog", alerta)
+    pagina.on("dialog", responder_alerta)
     return pagina
+
+
+def responder_alerta(dialogo):
+    """Alerta do navegador: anota (o login com certificado só avisa por alerta, ex.: PJeOffice fechado) e aceita.
+    Pergunta de excluir/remover o robô recusa: nenhuma etapa dele exclui nada, e aceitar apagou um anexo do
+    rascunho (18/12/2026, alguém mexendo no Chrome enquanto o robô recarregava a página)."""
+    log(f"  Alerta do navegador: {dialogo.message}")
+    alertas.append(dialogo.message)
+    if re.search(r"exclu|remov|apag", dialogo.message, re.I):
+        log("  (recusado: o robô não exclui nada)")
+        dialogo.dismiss()
+    else:
+        dialogo.accept()
 
 
 def esperar_ate(condicao, timeout=30, intervalo=0.25):
@@ -1912,6 +1921,9 @@ def documentos(d, inicial, anexos, refazendo=False):
         if ja == total:
             log("  A inicial e os anexos já estão no rascunho.")
             return
+        if ja > total:
+            raise Problema(f"O rascunho tem {ja} documentos e a pasta só {total} (a inicial e {total - 1} anexos). "
+                           "Confira na aba Protocolar inicial se algum foi enviado duas vezes e clique em Continuar.")
         if ja:
             continuar_documentos(d, anexos, ja, total)
             return
