@@ -616,6 +616,55 @@ def test_ia_nao_le_pastas_do_trf1():
     com_chave(corpo)
 
 
+VALORES_COM_REU_2 = {"entidade": ("", "INSS", ""), "pessoa passivo": ("", "ÓRGÃO PÚBLICO", ""),
+                     "entidade 2": ("", "EMPRESA X", ""), "cnpj 2": ("", "11.222.333/0001-81", ""),
+                     "pessoa passivo 2": ("", "JURÍDICA", "")}
+
+
+def test_ficha_trf1_mostra_reu_2_e_juizo_digital():
+    def corpo(web, arquivo):
+        pasta = tempfile.mkdtemp()
+        with mock.patch.object(app_web, "pasta_do_cliente", lambda n: pasta), \
+             mock.patch.object(robo, "valores_para_corrigir", lambda p: VALORES_COM_REU_2), \
+             mock.patch.object(robo, "arquivos_da_pasta", lambda p: ("", "", [])), \
+             mock.patch.object(robo, "motivos_da_inicial", lambda i: {}), \
+             mock.patch.object(robo, "preparar", lambda p: (_ for _ in ()).throw(SystemExit("x"))):
+            chaves = lambda: [c["chave"] for c in web.get("/api/clientes/Fulana").get_json()["campos"]]
+            assert "entidade 2" not in chaves() and "juízo 100% digital" not in chaves()  # TJMT: a ficha de sempre
+            web.post("/api/tribunal", json={"sigla": "TRF1"})
+            nomes = {c["chave"]: c["nome"] for c in web.get("/api/clientes/Fulana").get_json()["campos"]}
+            assert nomes["entidade 2"] == "Réu 2: nome" and nomes["cnpj 2"] == "Réu 2: CPF/CNPJ"
+            assert nomes["pessoa passivo 2"] == "Réu 2: tipo de pessoa" and nomes["juízo 100% digital"] == "Juízo 100% digital"
+            assert "entidade 3" not in nomes
+            web.post("/api/tribunal", json={"sigla": "TJMT"})
+            assert chaves() == [c for c, _ in app_web.CAMPOS]
+    com_chave(corpo)
+
+
+def test_corrigir_reu_2_confere_o_cnpj():
+    def corpo(web, arquivo):
+        pasta = tempfile.mkdtemp()
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        form = {"matéria": "DIREITO CIVIL", "jurisdição": "CUIABÁ CÍVEL", "classe judicial": "PROCEDIMENTO COMUM CÍVEL (7)",
+                "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "nome completo": "FULANA DE TAL",
+                "cpf": "111.444.777-35", "tipo passivo": "RÉU", "justiça gratuita": "SIM", "valor da causa": "1.000,00",
+                "pedido de liminar ou antecipação de tutela": "NÃO", "segredo de justiça": "NÃO",
+                "entidade": "INSS", "pessoa passivo": "ÓRGÃO PÚBLICO", "juízo 100% digital": "SIM",
+                "entidade 2": "EMPRESA X", "pessoa passivo 2": "JURÍDICA", "cnpj 2": "11.222.333/0001-80"}
+        with mock.patch.object(app_web, "pasta_do_cliente", lambda n: pasta), \
+             mock.patch.object(robo, "valores_para_corrigir", lambda p: VALORES_COM_REU_2), \
+             mock.patch.object(robo, "salvar_correcoes", lambda p, c: None):
+            r = web.post("/api/clientes/Fulana/corrigir", json=form)
+            assert r.status_code == 400 and "Réu 2" in r.get_json()["erro"] and "inválido" in r.get_json()["erro"]
+            r = web.post("/api/clientes/Fulana/corrigir", json={**form, "cnpj 2": "11.222.333/0001-81"})
+            assert r.status_code == 200, r.get_json()
+            r = web.post("/api/clientes/Fulana/corrigir", json={**form, "entidade 2": ""})  # réu tirado: o CNPJ sobrando não conta
+            assert r.status_code == 200, r.get_json()
+            r = web.post("/api/clientes/Fulana/corrigir", json={**form, "juízo 100% digital": "TALVEZ"})
+            assert r.status_code == 400 and "SIM ou NÃO" in r.get_json()["erro"]
+    com_chave(corpo)
+
+
 if __name__ == "__main__":
     testes = [f for n, f in sorted(globals().items()) if n.startswith("test_")]
     for t in testes:

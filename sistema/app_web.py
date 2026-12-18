@@ -526,10 +526,23 @@ def clientes():
     return jsonify(clientes=lista, raiz=raiz())
 
 
+def campos_da_ficha(valores):
+    """CAMPOS e, no TRF1, o Juízo 100% digital e os réus 2, 3... (todo `entidade N` que aparece em `valores`, mesmo
+    vazio: réu tirado ainda pode ser visto e posto de volta)."""
+    campos = list(CAMPOS)
+    if robo.TRIBUNAL["juizo_digital"]:
+        campos.append(("juízo 100% digital", "Juízo 100% digital"))
+    if robo.TRIBUNAL["varios_reus"]:
+        for n in sorted(int(m[1]) for c in valores if (m := re.fullmatch(r"entidade (\d+)", c)) and int(m[1]) >= 2):
+            c_pessoa, c_nome, c_doc = robo.chaves_do_reu(n)
+            campos += [(c_nome, f"Réu {n}: nome"), (c_doc, f"Réu {n}: CPF/CNPJ"), (c_pessoa, f"Réu {n}: tipo de pessoa")]
+    return campos
+
+
 def campos_para_corrigir(valores):
     """Cada campo com o valor do .docx, da inicial e a correção, e se falta ou se .docx e inicial divergem."""
     lista = []
-    for chave, nome in CAMPOS:
+    for chave, nome in campos_da_ficha(valores):
         docx_v, inicial_v, corrigido = valores.get(chave, ("", "", ""))
         diverge = bool(docx_v and inicial_v and robo.comparavel(chave, docx_v) != robo.comparavel(chave, inicial_v))
         atual = corrigido or docx_v or inicial_v
@@ -593,10 +606,17 @@ def corrigir(nome):
     pasta = pasta_do_cliente(nome)
     form = request.get_json()
     novas, erros = {}, []
-    for campo in campos_para_corrigir(robo.valores_para_corrigir(pasta)):
+    campos = campos_para_corrigir(robo.valores_para_corrigir(pasta))
+    nomes = {c["chave"]: c["nome"] for c in campos}
+    do_form = {c: str(form.get(c, "")).strip() for c in nomes}
+    tirados = {c for k, v in do_form.items() if (m := re.fullmatch(r"entidade (\d+)", k)) and not v
+               for c in robo.chaves_do_reu(int(m[1]))}  # réu sem nome foi tirado: o resto dele não conta
+    for campo in campos:
         chave = campo["chave"]
-        valor = str(form.get(chave, "")).strip()
-        if chave in ("cpf", "cnpj"):
+        if chave in tirados:
+            continue
+        valor = do_form[chave]
+        if chave == "cpf" or re.fullmatch(r"cnpj( \d+)?", chave):
             valor = robo.formatar_documento(valor)
         elif chave == "valor da causa":
             valor = robo.formatar_valor(valor)
@@ -605,17 +625,19 @@ def corrigir(nome):
             novas[chave] = valor
         erro = robo.erro_no_valor(chave, valor) if valor else ("obrigatório" if chave in robo.CAMPOS_OBRIGATORIOS else "")
         if erro:
-            erros.append(f"{NOMES[chave]}: {erro}")
-    for _, _, c_pessoa, c_nome, c_doc in robo.POLOS.values():  # o documento combina com o tipo de pessoa?
-        pessoa, nome_parte, doc = (str(form.get(c, "")).strip() for c in (c_pessoa, c_nome, c_doc))
-        if pessoa in robo.PESSOAS and not any(e.startswith(NOMES[c_doc]) for e in erros):
+            erros.append(f"{nomes[chave]}: {erro}")
+    for c_pessoa, c_nome, c_doc in robo.pessoas_do_processo(do_form):  # o documento combina com o tipo de pessoa?
+        pessoa, nome_parte, doc = do_form[c_pessoa], do_form[c_nome], do_form[c_doc]
+        if pessoa in robo.PESSOAS and not any(e.startswith(nomes[c_doc]) for e in erros):
             doc = doc or (robo.CNPJ_CONHECIDO.get(nome_parte.upper(), "") if pessoa == "ÓRGÃO PÚBLICO" else "")
+            if robo.TRIBUNAL["varios_reus"] and pessoa == "ÓRGÃO PÚBLICO" and robo.orgao_publico(nome_parte):
+                continue  # o PJe acha o órgão pelo nome: não pede CNPJ
             if erro := robo.erro_documento(pessoa, doc):
-                erros.append(f"{NOMES[c_doc]}: {erro}")
+                erros.append(f"{nomes[c_doc]}: {erro}")
     if erros:
         abort(400, "Confira: " + "; ".join(erros))
     robo.salvar_correcoes(pasta, novas)
-    mudados = [c for c in form.get("_mudados", []) if c in NOMES]  # a página diz o que foi mexido
+    mudados = [c for c in form.get("_mudados", []) if c in nomes]  # a página diz o que foi mexido
     if mudados:
         robo.anotar("correcao", cliente=nome, campos=mudados)
     return jsonify(ok=True)
