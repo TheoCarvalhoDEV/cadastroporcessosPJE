@@ -1779,6 +1779,22 @@ def test_assunto_com_varios_codigos_entra_na_ordem():
     assert rodar("1156, 7779", ja_no_processo=["1156"]) == ["7779"]  # refazendo a etapa: não repete
 
 
+def test_assunto_que_o_pje_nao_acha_pausa_dizendo_o_codigo():
+    """1156 é só a categoria (DIREITO DO CONSUMIDOR): a pesquisa dá 0 resultados. Pausa direto com o código,
+    em vez de 3 tentativas de 30 s com 'tempo esgotado'."""
+    def visivel(d, s, timeout=30):
+        if "Adicionar" in s:
+            raise robo.TempoEsgotado("sem linha")
+        return mock.Mock()
+    d = mock.Mock(**{"query_selector_all.return_value": []})
+    with mock.patch.object(robo, "clicar", lambda d, s: None), mock.patch.object(robo, "visivel", visivel):
+        try:
+            robo.assunto(d, {"assunto principal": "1156 - DIREITO DO CONSUMIDOR"})
+            assert False, "devia pausar"
+        except robo.Problema as e:
+            assert "1156" in str(e) and "Ajustes" in str(e)
+
+
 def test_trf1_marca_o_endereco_para_usar_no_processo():
     """No TRF1 o 'Usar no processo' do endereço vem desmarcado (o PJe recusa vincular); no TJMT já vem marcado."""
     def rodar(tribunal, marcado):

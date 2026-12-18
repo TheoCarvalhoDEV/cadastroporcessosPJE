@@ -1569,8 +1569,13 @@ def assunto(d, dados):
             continue
         visivel(d, "input[id$=':codAssuntoTrf']").fill(codigo)
         clicar(d, "[id='r_processoAssuntoListSearchForm:search']")
-        visivel(d, f"xpath=//table[starts-with(@id,'r_processoAssuntoListList')]//tr[td[normalize-space()='{codigo}']]"
-                   "//a[@title='Adicionar']").click()
+        try:
+            adicionar = visivel(d, f"xpath=//table[starts-with(@id,'r_processoAssuntoListList')]//tr[td[normalize-space()="
+                                   f"'{codigo}']]//a[@title='Adicionar']")
+        except TempoEsgotado:  # ex.: 1156 é só a categoria (DIREITO DO CONSUMIDOR) e a pesquisa dá 0 resultados
+            raise Problema(f"O PJe não achou o assunto {codigo} para escolher (ou ele é só uma categoria). Confira o "
+                           "código em Ajustes (ou na ficha do cliente), adicione o assunto à mão e clique em Continuar.")
+        adicionar.click()
         aguardar(d)
         esperar_ate(lambda: d.query_selector_all(no_processo))
 
