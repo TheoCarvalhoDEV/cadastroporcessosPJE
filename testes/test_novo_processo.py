@@ -1762,7 +1762,7 @@ def test_juizo_digital_marca_sim_e_nao():
 
 
 def test_assunto_com_varios_codigos_entra_na_ordem():
-    """TRF1: o 7779 é complementar e o PJe só aceita depois de um que não seja ('1156, 7779')."""
+    """TRF1: o 7779 é complementar e o PJe só aceita depois de um que não seja (ex.: "7780, 7779")."""
     def rodar(texto, ja_no_processo=()):
         digitados, no_processo = [], list(ja_no_processo)
         campo = mock.Mock(**{"fill.side_effect": lambda c: (digitados.append(c), no_processo.append(c))})
