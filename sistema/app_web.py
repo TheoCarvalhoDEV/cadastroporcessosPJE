@@ -417,12 +417,12 @@ _mapa_cache = {"chave": None, "etag": "", "bruto": b"", "gzip": b""}
 @app.get("/api/mapa")
 def ver_mapa():
     try:
-        st = os.stat(mapear_pje.ARQUIVO)
+        st = os.stat(robo.ARQUIVO_MAPA)
         chave = (st.st_mtime_ns, st.st_size)
     except OSError:
         return jsonify({})
     if _mapa_cache["chave"] != chave:
-        with open(mapear_pje.ARQUIVO, "rb") as f:
+        with open(robo.ARQUIVO_MAPA, "rb") as f:
             bruto = f.read()
         _mapa_cache.update(chave=chave, bruto=bruto, gzip=gzip.compress(bruto, 6),
                            etag='"' + hashlib.sha1(bruto).hexdigest()[:16] + '"')

@@ -13,20 +13,19 @@ import sys
 import time
 import novo_processo as robo
 
-ARQUIVO = robo.ARQUIVO_MAPA
 MATERIA, JURISDICAO, COMPETENCIA, CLASSE = "areaDireitoCombo", "jurisdicaoCombo", "comboConflitoCompetencia", "classeJudicialCombo"
 
 
 def carregar():
-    if os.path.exists(ARQUIVO):
-        with open(ARQUIVO, encoding="utf-8") as f:
+    if os.path.exists(robo.ARQUIVO_MAPA):
+        with open(robo.ARQUIVO_MAPA, encoding="utf-8") as f:
             return json.load(f)
     return {"materias": {}}
 
 
 def gravar(mapa):
     mapa["atualizado_em"] = time.strftime("%Y-%m-%d %H:%M")
-    robo.gravar_json(ARQUIVO, mapa, indent=1)  # a interface lê o arquivo: nunca pela metade
+    robo.gravar_json(robo.ARQUIVO_MAPA, mapa, indent=1)  # a interface lê o arquivo: nunca pela metade
 
 
 def opcoes(d, campo):

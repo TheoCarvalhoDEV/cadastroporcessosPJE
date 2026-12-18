@@ -1,0 +1,26 @@
+"""Dados de cada tribunal em que o robô cadastra processos (TJMT e TRF1). Só dados: quem troca é robo.usar_tribunal()."""
+
+_CAMINHOS = {"url_login": "/pje/login.seam", "url_novo": "/pje/Processo/cadastrar.seam?newInstance=true",
+             "url_rascunho": "/pje/Processo/update.seam?idProcesso={}"}
+_SSO = "https://sso.cloud.pje.jus.br"
+
+
+def _tribunal(sigla, nome, base, **resto):
+    # base: endereço do PJe (esquema + servidor); a sessão só vale se a página estiver nele
+    return {"sigla": sigla, "nome": nome, "base": base, **{k: base + v for k, v in _CAMINHOS.items()},
+            "origens": (base, _SSO), **resto}
+
+
+TRIBUNAIS = {
+    "TJMT": _tribunal("TJMT", "TJMT 1º grau", "https://pje.tjmt.jus.br", mapa="mapa_pje.json", certificado=False,
+                      tipos_parte=None, varios_reus=False, juizo_digital=False, orgaos_padrao={}),
+    "TRF1": _tribunal("TRF1", "TRF1 1º grau", "https://pje1g.trf1.jus.br", mapa="mapa_pje_trf1.json",
+                      certificado=True, tipos_parte=("AUTOR", "REU"), varios_reus=True, juizo_digital=True,
+                      orgaos_padrao={"INSS": "INSTITUTO NACIONAL SEGURO SOCIAL", "UNIÃO FEDERAL": "UNIÃO FEDERAL",
+                                     "FAZENDA NACIONAL": "FAZENDA NACIONAL", "CEF": "CAIXA ECONÔMICA FEDERAL",
+                                     "IBAMA": "IBAMA"}),
+}
+
+# o que o escritório personaliza e vale só para um tribunal (a Tarefa 2 guarda estas chaves por tribunal)
+CHAVES_DO_TRIBUNAL = ("dicionario", "padrao", "padrao_sempre", "partes_conhecidas", "cnpj_sempre", "pasta_clientes",
+                      "orgaos_publicos")

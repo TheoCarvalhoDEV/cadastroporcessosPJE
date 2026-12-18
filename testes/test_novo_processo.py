@@ -1234,6 +1234,46 @@ def test_ler_com_ia_manda_o_pdf_para_o_gemini():
             pass
 
 
+def test_usar_tribunal_troca_enderecos_e_mapa():
+    try:
+        robo.usar_tribunal("TRF1")
+        assert robo.TRIBUNAL["sigla"] == "TRF1" and robo.URL_NOVO_PROCESSO.startswith("https://pje1g.trf1.jus.br/pje/")
+        assert robo.URL_RASCUNHO.format(5).endswith("idProcesso=5") and robo.ARQUIVO_MAPA.endswith("mapa_pje_trf1.json")
+        robo.usar_tribunal("TJMT")
+        assert robo.URL_NOVO_PROCESSO == "https://pje.tjmt.jus.br/pje/Processo/cadastrar.seam?newInstance=true"
+        assert robo.ARQUIVO_MAPA == os.path.join(robo.SISTEMA, "mapa_pje.json")
+    finally:
+        robo.usar_tribunal("TJMT")
+
+
+def test_sessao_do_outro_tribunal_nao_vale_e_trf1_entra_com_certificado():
+    pagina = mock.Mock(url="https://pje.tjmt.jus.br/pje/Painel/painel_usuario/advogado.seam")
+    usados = []
+    with mock.patch.multiple(robo, logado=lambda d: True, com_certificado=lambda d: usados.append("certificado"),
+                             com_senha=lambda d: usados.append("senha"), sair_do_pje=lambda d: usados.append("sair"),
+                             esperar_ate=lambda *a, **k: True, saida=lambda l: None, LOGIN_CERTIFICADO=False):
+        try:
+            robo.usar_tribunal("TRF1")
+            robo.entrar(pagina)
+        finally:
+            robo.usar_tribunal("TJMT")
+    assert usados == ["certificado"]  # não sai do TJMT nem aproveita a sessão dele
+
+
+def test_historico_anota_o_tribunal():
+    robo.anotar("teste", cliente="x")
+    with open(robo.ARQUIVO_HISTORICO, encoding="utf-8") as f:
+        assert json.loads(f.readlines()[-1])["tribunal"] == "TJMT"
+
+
+def test_tribunal_desconhecido_da_erro():
+    try:
+        robo.usar_tribunal("XXXX")
+        assert False
+    except ValueError:
+        pass
+
+
 if __name__ == "__main__":
     testes = [f for n, f in sorted(globals().items()) if n.startswith("test_")]
     for t in testes:

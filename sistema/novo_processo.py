@@ -19,6 +19,7 @@ from urllib.parse import urljoin
 import urllib.request
 import unicodedata
 import docx
+import tribunais
 import pyotp
 import PyPDF2
 from playwright.sync_api import sync_playwright, Error as ErroDoNavegador, TimeoutError as TempoEsgotado
@@ -37,8 +38,10 @@ SEGREDO = f"projects/{PROJETO}/secrets/pje-login-{os.environ.get('ROBO_ESCRITORI
 # leitura da petição pela IA (Gemini no Vertex AI, endereço global: o Gemini não responde em São Paulo); só no servidor
 MODELO_IA = "gemini-3.8-flash"
 ARQUIVO_LEITURA_IA = "leitura_ia.json"  # na pasta do cliente: a leitura da IA, valendo enquanto o PDF não mudar
+TRIBUNAL = tribunais.TRIBUNAIS["TJMT"]  # o tribunal em uso; troca com usar_tribunal()
 URL_LOGIN = "https://pje.tjmt.jus.br/pje/login.seam"
-ORIGENS_PJEOFFICE = ("https://pje.tjmt.jus.br", "https://sso.cloud.pje.jus.br")  # páginas do PJe que chamam o PJeOffice
+# páginas do PJe (de todos os tribunais) que chamam o PJeOffice
+ORIGENS_PJEOFFICE = tuple(dict.fromkeys(o for t in tribunais.TRIBUNAIS.values() for o in t["origens"]))
 # Mesmo link do menu "Processo > Novo processo"
 URL_NOVO_PROCESSO = "https://pje.tjmt.jus.br/pje/Processo/cadastrar.seam?newInstance=true"
 # Reabre um rascunho que existe (se foi excluído, o PJe responde "Erro inesperado")
@@ -396,6 +399,19 @@ def mapa_pje():
             return json.load(f).get("materias", {})
     except (OSError, ValueError):
         return {}
+
+
+def usar_tribunal(sigla):
+    """Passa o robô para outro tribunal (endereços e mapa) e recarrega as regras do escritório. Devolve o que
+    carregar_escritorio() devolver. Sigla desconhecida: ValueError."""
+    global TRIBUNAL, URL_LOGIN, URL_NOVO_PROCESSO, URL_RASCUNHO, ARQUIVO_MAPA
+    if sigla not in tribunais.TRIBUNAIS:
+        raise ValueError(f"Tribunal desconhecido: {sigla}")
+    TRIBUNAL = tribunais.TRIBUNAIS[sigla]
+    URL_LOGIN, URL_NOVO_PROCESSO, URL_RASCUNHO = TRIBUNAL["url_login"], TRIBUNAL["url_novo"], TRIBUNAL["url_rascunho"]
+    ARQUIVO_MAPA = os.path.join(SISTEMA, TRIBUNAL["mapa"])
+    mapa_pje.cache_clear()
+    return carregar_escritorio()
 
 
 # palavras que não ajudam a escolher: artigos e o vocabulário de qualquer endereçamento
@@ -1111,15 +1127,17 @@ def digitar_codigo(d, config):
 def entrar(d):
     """Login no PJe: com o certificado (PJeOffice) se estiver ligado em Ajustes, senão CPF, senha e código.
     Se a sessão ainda estiver ativa (e foi feita do jeito escolhido), só confere o painel."""
+    certificado = LOGIN_CERTIFICADO or TRIBUNAL["certificado"]
     try:
-        if logado(d) and (not LOGIN_CERTIFICADO or entrou_com_certificado):
-            return d  # recuperando no meio do cadastro com a sessão viva: não precisa logar de novo
-        if logado(d):  # sessão de senha (ou de antes de reabrir o robô) e agora é com certificado: sai e entra de novo
+        if d.url.startswith(TRIBUNAL["base"]) and logado(d):  # sessão de outro tribunal não vale
+            if not certificado or entrou_com_certificado:
+                return d  # recuperando no meio do cadastro com a sessão viva: não precisa logar de novo
+            # sessão de senha (ou de antes de reabrir o robô) e agora é com certificado: sai e entra de novo
             log("Saindo do PJe para entrar com o certificado...")
             sair_do_pje(d)
     except ErroDoNavegador:
         pass
-    com_certificado(d) if LOGIN_CERTIFICADO else com_senha(d)
+    com_certificado(d) if certificado else com_senha(d)
     esperar_ate(lambda: logado(d), 40)
     if "QuadroAviso" in d.url:  # aviso novo do tribunal: o robô segue, mas mostra no Console
         titulos = [e.inner_text().strip() for e in d.query_selector_all(
@@ -1251,7 +1269,7 @@ def log(msg):
 def anotar(tipo, **campos):
     """Guarda um acontecimento (cadastro, pausa, resolvido sozinho, correção) no histórico deste escritório.
     Se não der para gravar, o cadastro segue."""
-    linha = json.dumps({"tipo": tipo, "quando": time.strftime("%Y-%m-%dT%H:%M:%S"), **campos}, ensure_ascii=False)
+    linha = json.dumps({"tipo": tipo, "quando": time.strftime("%Y-%m-%dT%H:%M:%S"), "tribunal": TRIBUNAL["sigla"], **campos}, ensure_ascii=False)
     try:
         os.makedirs(os.path.dirname(ARQUIVO_HISTORICO), exist_ok=True)
         with open(ARQUIVO_HISTORICO, "a", encoding="utf-8") as f:
