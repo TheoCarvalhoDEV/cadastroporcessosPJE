@@ -542,23 +542,30 @@ def campos_da_ficha(valores):
     return campos
 
 
-def campos_para_corrigir(valores):
-    """Cada campo com o valor do .docx, da inicial e a correção, e se falta ou se .docx e inicial divergem."""
+def campos_para_corrigir(valores, tirados=()):
+    """Cada campo com o valor do .docx, da inicial e a correção, e se falta ou se .docx e inicial divergem.
+    `tirados`: campos corrigidos para vazio (réu tirado na ficha): o valor atual é vazio, mesmo com nome na inicial."""
     lista = []
     for chave, nome in campos_da_ficha(valores):
         docx_v, inicial_v, corrigido = valores.get(chave, ("", "", ""))
         diverge = bool(docx_v and inicial_v and robo.comparavel(chave, docx_v) != robo.comparavel(chave, inicial_v))
-        atual = corrigido or docx_v or inicial_v
+        atual = "" if chave in tirados else corrigido or docx_v or inicial_v
         lista.append({"chave": chave, "nome": nome, "docx": docx_v, "inicial": inicial_v, "corrigido": corrigido,
-                      "atual": atual, "diverge": diverge, "falta": chave in robo.CAMPOS_OBRIGATORIOS and not atual})
+                      "tirado": chave in tirados, "atual": atual, "diverge": diverge, "falta": chave in robo.CAMPOS_OBRIGATORIOS and not atual})
     return lista
+
+
+def campos_da_pasta(pasta):
+    """campos_para_corrigir da pasta, sabendo quais réus foram tirados (correção salva como vazia)."""
+    tirados = {c for c, v in robo.ler_correcoes(pasta).items() if REU_EXTRA.fullmatch(c) and v == ""}
+    return campos_para_corrigir(robo.valores_para_corrigir(pasta), tirados)
 
 
 @app.get("/api/clientes/<path:nome>")
 def cliente(nome):
     pasta = pasta_do_cliente(nome)
     try:
-        campos = campos_para_corrigir(robo.valores_para_corrigir(pasta))
+        campos = campos_da_pasta(pasta)
     except SystemExit as e:
         return jsonify(problema=str(e), campos=[], dados=None, motivos={})
     try:
@@ -609,7 +616,7 @@ def corrigir(nome):
     pasta = pasta_do_cliente(nome)
     form = request.get_json()
     novas, erros = {}, []
-    campos = campos_para_corrigir(robo.valores_para_corrigir(pasta))
+    campos = campos_da_pasta(pasta)
     nomes = {c["chave"]: c["nome"] for c in campos}
     do_form = {c: str(form.get(c, "")).strip() for c in nomes}
     sem_nome = [k for k, v in do_form.items() if REU_EXTRA.fullmatch(k) and not v]  # réu 2, 3... tirado na ficha
@@ -625,10 +632,8 @@ def corrigir(nome):
         elif chave == "valor da causa":
             valor = robo.formatar_valor(valor)
         problema = (campo["diverge"] or campo["falta"]) and not campo["corrigido"]
-        if valor and (campo["corrigido"] or problema or valor != (campo["docx"] or campo["inicial"])):
-            novas[chave] = valor
-        elif REU_EXTRA.fullmatch(chave) and valor:
-            novas[chave] = valor  # réu posto de volta com o nome da inicial: tem de vencer o "" gravado ao tirá-lo
+        if valor and (campo["corrigido"] or campo["tirado"] or problema or valor != (campo["docx"] or campo["inicial"])):
+            novas[chave] = valor  # (tirado: réu posto de volta, mesmo com o nome da inicial)
         erro = robo.erro_no_valor(chave, valor) if valor else ("obrigatório" if chave in robo.CAMPOS_OBRIGATORIOS else "")
         if erro:
             erros.append(f"{nomes[chave]}: {erro}")

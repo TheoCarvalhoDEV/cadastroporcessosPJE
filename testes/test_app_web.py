@@ -89,7 +89,7 @@ def test_configuracao_e_correcao():
             assert r.status_code == 400 and "CPF inválido" in r.get_json()["erro"]
             form = {c["chave"]: c["atual"] for c in ficha["campos"]} | {
                 "matéria": "DIREITO CIVIL", "jurisdição": "CUIABÁ CÍVEL", "classe judicial": "PROCEDIMENTO COMUM CÍVEL (7)",
-                "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "tipo passivo": "RÉU",
+                "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "tipo passivo": "RÉU", "nome completo": "FULANA DE TAL",
                 "pessoa passivo": "JURÍDICA", "entidade": "BANCO X", "cnpj": "11222333000181", "justiça gratuita": "SIM",
                 "pedido de liminar ou antecipação de tutela": "NÃO", "segredo de justiça": "NÃO"}
             r = web.post("/api/clientes/Fulana/corrigir", json={**form, "_mudados": ["cnpj", "../outra"]})
@@ -681,9 +681,9 @@ def test_tirar_e_repor_reu_2_fica_gravado():
             assert r.status_code == 200, r.get_json()
             assert gravado[-1]["entidade 2"] == "" and "cnpj 2" not in gravado[-1] and "pessoa passivo 2" not in gravado[-1]
             assert robo.erro_no_valor("entidade 2", "") == ""  # preparar aceita a correção vazia
-            r = web.post("/api/clientes/Fulana/corrigir", json={**base, "entidade 2": "EMPRESA X", "pessoa passivo 2": "JURÍDICA",
+            r = web.post("/api/clientes/Fulana/corrigir", json={**base, "entidade 2": "EMPRESA Y", "pessoa passivo 2": "JURÍDICA",
                                                                   "cnpj 2": "11.222.333/0001-81"})
-            assert r.status_code == 200 and gravado[-1]["entidade 2"] == "EMPRESA X", gravado[-1]
+            assert r.status_code == 200 and gravado[-1]["entidade 2"] == "EMPRESA Y", gravado[-1]
         with mock.patch.object(robo, "SERVIDOR", False):
             web.post("/api/tribunal", json={"sigla": "TJMT"})
         with mock.patch.object(app_web, "pasta_do_cliente", lambda n: pasta), \
@@ -692,6 +692,41 @@ def test_tirar_e_repor_reu_2_fica_gravado():
             gravado.clear()
             web.post("/api/clientes/Fulana/corrigir", json={**base, "pessoa passivo": "JURÍDICA", "cnpj": "11.222.333/0001-81", "entidade 2": ""})
             assert gravado and all(v for v in gravado[-1].values())  # TJMT nunca grava vazio
+    com_chave(corpo)
+
+
+def test_reu_tirado_continua_tirado_ao_abrir_e_salvar_de_novo():
+    def corpo(web, arquivo):
+        raiz = tempfile.mkdtemp()
+        pasta = os.path.join(raiz, "Fulana")
+        os.makedirs(pasta)
+        doc = docx.Document()
+        for linha in ("Nome do Autor: FULANA DE TAL", "CPF: 111.444.777-35", "Valor da Causa: R$ 1.000,00"):
+            doc.add_paragraph(linha)
+        doc.save(os.path.join(pasta, "Cadastro.docx"))
+        open(os.path.join(pasta, "Fulana [Ação].pdf"), "wb").close()
+        da_inicial = {"entidade": "INSS", "pessoa passivo": "ÓRGÃO PÚBLICO", "entidade 2": "EMPRESA X",
+                      "cnpj 2": "11.222.333/0001-81", "pessoa passivo 2": "JURÍDICA"}
+        web.post("/api/tribunal", json={"sigla": "TRF1"})
+        assert salvar(web, pasta_clientes=raiz).status_code == 200
+        corrige = lambda form: web.post("/api/clientes/Fulana/corrigir", json=form)
+        atuais = lambda: {c["chave"]: c["atual"] for c in web.get("/api/clientes/Fulana").get_json()["campos"]}
+        with mock.patch.object(robo, "dados_da_inicial", lambda c: dict(da_inicial)):
+            form = {**atuais(), "matéria": "DIREITO CIVIL", "jurisdição": "CUIABÁ CÍVEL", "classe judicial": "PROCEDIMENTO COMUM CÍVEL (7)",
+                    "assunto principal": "10433", "tipo ativo": "AUTOR", "pessoa ativo": "FÍSICA", "tipo passivo": "RÉU", "nome completo": "FULANA DE TAL",
+                    "justiça gratuita": "SIM", "pedido de liminar ou antecipação de tutela": "NÃO", "segredo de justiça": "NÃO",
+                    "juízo 100% digital": "SIM"}
+            assert form["entidade 2"] == "EMPRESA X"
+            r = corrige(form); assert r.status_code == 200, r.get_json()
+            assert "entidade 2" not in robo.ler_correcoes(pasta)  # nada corrigido: o nome da inicial não vira correção
+            assert corrige({**form, "entidade 2": ""}).status_code == 200  # tira o réu 2
+            assert robo.ler_correcoes(pasta)["entidade 2"] == ""
+            assert atuais()["entidade 2"] == ""  # abrir de novo: continua tirado
+            reaberta = {**atuais(), **{k: v for k, v in form.items() if k != "entidade 2"}}
+            assert corrige(reaberta).status_code == 200  # salvar sem mexer no réu 2
+            assert robo.ler_correcoes(pasta)["entidade 2"] == "" and atuais()["entidade 2"] == ""
+            assert corrige({**form, "entidade 2": "EMPRESA X"}).status_code == 200  # põe de volta
+            assert robo.ler_correcoes(pasta)["entidade 2"] == "EMPRESA X" and atuais()["entidade 2"] == "EMPRESA X"
     com_chave(corpo)
 
 
