@@ -1340,6 +1340,24 @@ def test_regras_do_trf1_separadas_das_do_tjmt():
         assert robo.orgao_publico("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]") is None
 
 
+def test_tipos_de_anexo_por_tribunal():
+    """O PJe do TRF1 não tem 'Documento de comprovação' (o do TJMT): lá é 'Documento Comprobatório'."""
+    arq = os.path.join(tempfile.mkdtemp(), "escritorio.json")
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump({"anexo_demais": "Outros documentos"}, f)  # o do TJMT, na raiz
+    with guardando_regras(), mock.patch.object(robo, "ARQUIVO_ESCRITORIO", arq):
+        robo.usar_tribunal("TRF1")  # não herda o do TJMT
+        assert (robo.tipo_do_anexo(0), robo.tipo_do_anexo(1)) == ("Documento de Identificação", "Documento Comprobatório")
+        robo.usar_tribunal("TJMT")
+        assert (robo.tipo_do_anexo(0), robo.tipo_do_anexo(1)) == ("Documento de Identificação", "Outros documentos")
+        with open(arq, "w", encoding="utf-8") as f:
+            json.dump({"tribunais": {"TRF1": {"anexo_demais": "Documentos Diversos"}}}, f)
+        robo.usar_tribunal("TRF1")
+        assert robo.tipo_do_anexo(1) == "Documentos Diversos"
+        robo.usar_tribunal("TJMT")
+        assert robo.tipo_do_anexo(1) == "Documento de comprovação"  # sem nada na raiz: o de sempre
+
+
 def test_tjmt_ignora_orgaos_publicos_na_raiz():
     """Arquivo editado à mão (ou de uma versão de antes): o TJMT não tem órgãos públicos, nem que a chave esteja lá."""
     arq = os.path.join(tempfile.mkdtemp(), "escritorio.json")

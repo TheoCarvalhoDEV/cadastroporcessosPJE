@@ -143,7 +143,7 @@ def carregar_escritorio():
     ASSINAR = bool(e.get("assinar_no_fim")) and not SERVIDOR
     LOGIN_CERTIFICADO = bool(e.get("login_certificado")) and not SERVIDOR
     PREFIXO_ANEXO = e.get("prefixo_anexo", PREFIXO_ANEXO)
-    TIPOS_ANEXO = (e.get("anexo_primeiro") or TIPOS_ANEXO[0], e.get("anexo_demais") or TIPOS_ANEXO[1])
+    TIPOS_ANEXO = (regras.get("anexo_primeiro") or TIPOS_ANEXO[0], regras.get("anexo_demais") or TIPOS_ANEXO[1])
     ROTULOS_DOCX = {k.lower().strip(): v for k, v in e.get("rotulos_docx", ROTULOS_DOCX).items() if k.strip()}
     return e
 
@@ -420,12 +420,13 @@ def usar_tribunal(sigla):
     """Passa o robô para outro tribunal (endereços e mapa) e recarrega as regras do escritório. Devolve o que
     carregar_escritorio() devolver. Sigla desconhecida: ValueError."""
     global TRIBUNAL, URL_LOGIN, URL_NOVO_PROCESSO, URL_RASCUNHO, ARQUIVO_MAPA
-    global DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE
+    global DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE, TIPOS_ANEXO
     if sigla not in tribunais.TRIBUNAIS:
         raise ValueError(f"Tribunal desconhecido: {sigla}")
     TRIBUNAL = tribunais.TRIBUNAIS[sigla]
     # sem escritorio.json, carregar_escritorio() mantém o que está nas globais: parte sempre das de fábrica
     DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE = copy.deepcopy(_REGRAS_DE_FABRICA)
+    TIPOS_ANEXO = TRIBUNAL["tipos_anexo"]  # os nomes dos tipos mudam de um PJe para outro
     URL_LOGIN, URL_NOVO_PROCESSO, URL_RASCUNHO = TRIBUNAL["url_login"], TRIBUNAL["url_novo"], TRIBUNAL["url_rascunho"]
     ARQUIVO_MAPA = os.path.join(SISTEMA, TRIBUNAL["mapa"])
     mapa_pje.cache_clear()
