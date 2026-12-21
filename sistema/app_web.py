@@ -17,7 +17,6 @@ import time
 import unicodedata
 import webbrowser
 from collections import Counter
-from urllib.parse import urlparse
 from flask import Flask, jsonify, request, send_file, send_from_directory, abort, Response
 import novo_processo as robo
 import mapear_pje
@@ -856,8 +855,7 @@ def colar_link():
     if (estado["autenticador"] or {}).get("etapa") != "link":
         abort(400, "O robô não está esperando o link.")
     link = str((request.get_json() or {}).get("link", "")).strip()
-    url = urlparse(link)
-    if url.scheme != "https" or not (url.hostname or "").endswith(".jus.br"):
+    if not robo.LINK_DA_JUSTICA.fullmatch(link):
         abort(400, "Cole o link inteiro do e-mail do PJe: ele começa com https:// e é do endereço do PJe (jus.br).")
     links.put(link)
     return jsonify(ok=True)

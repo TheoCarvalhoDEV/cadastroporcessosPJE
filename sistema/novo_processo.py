@@ -1314,6 +1314,11 @@ def chave_do_texto(textos):
     return next((t.replace(" ", "") for t in textos if re.fullmatch(r"[A-Z2-7]{4}( [A-Z2-7]{4}){5,}", t.strip())), None)
 
 
+# Link do e-mail do PJe: https de um endereço da Justiça. Conferido no texto cru e não com urlparse, que lê "\" e "@"
+# diferente do Chrome (https://golpe.com\@x.jus.br passa no urlparse e abre o golpe.com).
+LINK_DA_JUSTICA = re.compile(r"https://(?:[a-z0-9-]+\.)+jus\.br(?:[/?#][^\s\\]*)?", re.I | re.A)
+
+
 def configurar_codigo(d, pedir_link, guardar):
     """Primeiro acesso ou chave perdida: cadastra o robô como autenticador do PJe (2 fatores).
     Depois do CPF e senha, se o PJe pedir o código, clica em 'Configurar novo dispositivo' e espera o link do e-mail
@@ -1349,6 +1354,9 @@ def configurar_codigo(d, pedir_link, guardar):
             log("Não achei no PJe o 'Configurar novo dispositivo': peça pelo PJe e cole o link do e-mail.")
         if not d.query_selector(NOVO_AUTENTICADOR):
             d.goto(pedir_link(bool(pedir)))
+            if not LINK_DA_JUSTICA.fullmatch(d.url):  # redirecionou para outro site ou para um endereço da própria máquina
+                d.goto("about:blank")  # a foto da parada não pode guardar a página de fora
+                sys.exit("O link levou o Chrome para fora do PJe. Cole o link do e-mail do PJe, sem mudar nada nele.")
             try:
                 esperar_ate(lambda: d.query_selector(NOVO_AUTENTICADOR), 60)
             except TempoEsgotado:
