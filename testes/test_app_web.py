@@ -5,6 +5,8 @@ import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sistema"))  # o código
 import tempfile
+# pasta de dados vazia: sem isto os testes leem os Ajustes de verdade deste computador (assinar no fim, "Usar este")
+os.environ["ROBO_DADOS"] = tempfile.mkdtemp()
 from unittest import mock
 import docx
 import app_web
@@ -45,8 +47,12 @@ def test_configuracao_e_correcao():
             assert r.status_code == 400 and "I por 1" in r.get_json()["erro"]
             r = web.post("/api/escritorio", json={**corpo, "dicionario": [{"frases": [], "assunto": "10433"}], "pje": {}})
             assert r.status_code == 400 and "dicionário" in r.get_json()["erro"]
-            corpo.update(dicionario=[{"frases": ["dano moral"], "assunto": "10433 - Dano Moral", "materia": "DIREITO CIVIL"}],
-                         padrao={"jurisdição": "CUIABÁ CÍVEL"})
+            regra = {"frases": ["dano moral"], "assunto": "10433 - Dano Moral", "materia": "DIREITO CIVIL"}
+            for errado in ({"dicionario": [{**regra, "secundarios": "7780 - Outro; Sem Código"}]},  # assunto sem o código do PJe
+                           {"padrao": {"assuntos secundários": "Sem Código"}}, {"dicionario": [{**regra, "assunto": "Dano Moral"}]}):
+                r = web.post("/api/escritorio", json={**corpo, **errado, "pje": {}})
+                assert r.status_code == 400 and "código" in r.get_json()["erro"], errado
+            corpo.update(dicionario=[{**regra, "secundarios": "7780 - Outro"}], padrao={"jurisdição": "CUIABÁ CÍVEL"})
             r = web.post("/api/escritorio", json={**corpo, "pje": {"cpf": "", "senha": "", "totp_key": ""}})
             assert r.status_code == 200, r.get_json()
             with open(config, encoding="utf-8") as f:
@@ -60,6 +66,7 @@ def test_configuracao_e_correcao():
             assert web.get("/api/escritorio").get_json()["assistente_feito"] is True
             assert robo.PREFIXO_ANEXO == "Anexo" and app_web.escritorio["nome"] == "Escritório Teste"
             assert robo.DICIONARIO[0]["assunto"] == "10433 - Dano Moral" and robo.PADRAO == {"jurisdição": "CUIABÁ CÍVEL"}
+            assert robo.DICIONARIO[0]["secundarios"] == "7780 - Outro"
             estado = {"ESTADO DE MATO GROSSO": "03507415000144"}
             r = web.post("/api/escritorio", json={**corpo, "partes_conhecidas": estado, "cnpj_sempre": ["OUTRO RÉU"], "pje": {}})
             assert r.status_code == 400 and "usar sempre" in r.get_json()["erro"]  # só réu conhecido pode ser "sempre"
@@ -98,6 +105,12 @@ def test_configuracao_e_correcao():
             assert (correcao["tipo"], correcao["cliente"], correcao["campos"]) == ("correcao", "Fulana", ["cnpj"])
             assert robo.ler_correcoes(pasta)["cnpj"] == "11.222.333/0001-81"  # formatado ao salvar
             assert web.get("/api/clientes").get_json()["clientes"][0]["situacao"] == "pronto"
+            # assuntos secundários: opcional (ficou vazio acima e salvou); preenchido, cada um precisa do código
+            assert form["assuntos secundários"] == ""
+            r = web.post("/api/clientes/Fulana/corrigir", json={**form, "assuntos secundários": "10433 - Dano Moral; Outro"})
+            assert r.status_code == 400 and "Assuntos secundários" in r.get_json()["erro"]
+            r = web.post("/api/clientes/Fulana/corrigir", json={**form, "assuntos secundários": "10433 - Dano Moral; 7780"})
+            assert r.status_code == 200 and robo.ler_correcoes(pasta)["assuntos secundários"] == "10433 - Dano Moral; 7780"
 
             # nada de caminho vindo da página
             assert web.get("/api/clientes/..%2Fconfig.json").status_code == 404
@@ -324,7 +337,7 @@ def test_pausa_no_servidor_mostra_o_rascunho():
             assert web.post("/api/responder", json={"resposta": "mesma pessoa"}).status_code == 400
             web.post("/api/responder", json={"resposta": "repetir"})
             t.join()
-            t = pausar(resultado, confirmar="88135373104")  # "São a mesma pessoa?"
+            t = pausar(resultado, confirmar="12345678909")  # "São a mesma pessoa?"
             assert app_web.estado["pausa"]["confirmar"] is True
             assert web.post("/api/responder", json={"resposta": "mesma pessoa"}).status_code == 200
             t.join()
