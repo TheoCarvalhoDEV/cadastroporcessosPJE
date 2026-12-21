@@ -495,17 +495,27 @@ def primeiro_documento(trecho, digitos):
 
 
 def reus_da_inicial(trecho):
-    """Os réus do trecho que começa no nome do 1º (depois de "em desfavor de"): [(nome, documento ou None)]. O trecho
-    acaba em "o que faz pelos motivos" (ou "pelos motivos de fato", ou 3000 caracteres); os réus se separam por
-    ", e" + nome em maiúsculas; o nome vai até a primeira vírgula; o documento é o do próprio pedaço."""
+    """Os réus do trecho que começa no nome do 1º (depois de "em desfavor de"): [(nome, documento ou None, endereço
+    ou None)]. O trecho acaba em "o que faz pelos motivos" (ou "pelos motivos de fato", ou 3000 caracteres); os réus
+    se separam por ", e" + nome em maiúsculas; o nome vai até a primeira vírgula; documento e endereço são os do
+    próprio pedaço."""
     fim = re.search(r"o que faz pelos motivos|pelos motivos de fato", trecho, re.I)
     trecho = trecho[:fim.start() if fim and fim.start() < 3000 else 3000]
     reus = []
     for pedaco in re.split(r",\s+e\s+(?=[A-ZÀ-Ú]{2})", trecho):
         documento = (achar_documento(r"\[CNPJ\s*\]", pedaco) or achar_documento(r"\[CPF\s*\]", pedaco)
                      or primeiro_documento(pedaco, 14) or primeiro_documento(pedaco, 11))
-        reus.append((pedaco.split(",", 1)[0].strip(), documento))
+        reus.append((pedaco.split(",", 1)[0].strip(), documento,
+                     endereco_no(pedaco, r"(?:com endere[çc]o|com sede|sediad[ao]|residente e domiciliad[oa]) n[ao]")))
     return reus
+
+
+def endereco_no(texto, inicio=r"residente e domiciliad[oa] n[ao]"):
+    """'... residente e domiciliado na Rua X [Quadra 15] , nº 6 05, Bairro Y , Cáceres/Mato Grosso, Código ... [CEP]:
+    782 05-515,' -> 'Rua X [Quadra 15], nº 6 05, Bairro Y, Cáceres/Mato Grosso, CEP 78205-515'. None sem CEP inteiro."""
+    m = re.search(inicio + r"\s+(.+?)\s*,\s*C\s?ó\s?d\s?i\s?g\s?o.{0,40}?\[CEP\]\s*:?\s*([\d\s.-]+\d)", texto)
+    cep = re.sub(r"\D", "", m[2]) if m else ""
+    return re.sub(r"\s+([,.\]/])|(\[)\s+", r"\1\2", m[1]) + f", CEP {cep[:5]}-{cep[5:]}" if len(cep) == 8 else None
 
 
 def achar_documento(marca, onde):
@@ -604,12 +614,8 @@ def identificar(texto, nome_arquivo):
         ativo, passivo = (("EXEQUENTE", "EXECUTADO") if re.search(r"CUMPRIMENTO|EXECUÇÃO", classe) else
                           ("REQUERENTE", "REQUERIDO") if "JUIZADO" in classe else (None, None))
     pede_tutela = re.search(r"tutela de urgência|tutela antecipada|antecipação de tutela|medida liminar|pedido liminar", minusculo)
-    # "residente e domiciliado na Rua X [Quadra 15] , nº 6 05, Bairro Y , Cáceres/Mato Grosso, Código ... [CEP]: 782 05-515,"
-    morada = re.search(r"residente e domiciliad[oa] n[ao]\s+(.+?)\s*,\s*C\s?ó\s?d\s?i\s?g\s?o.{0,40}?\[CEP\]\s*:?\s*([\d\s.-]+\d)", texto)
-    cep = re.sub(r"\D", "", morada[2]) if morada else ""
     dados = {
-        "endereço": (re.sub(r"\s+([,.\]/])|(\[)\s+", r"\1\2", morada[1]) + f", CEP {cep[:5]}-{cep[5:]}"
-                     if len(cep) == 8 else None),
+        "endereço": endereco_no(texto),
         "nome completo": nome,
         "jurisdição": jurisdicao,
         "classe judicial": classe,
@@ -629,8 +635,10 @@ def identificar(texto, nome_arquivo):
         "segredo de justiça": "SIM" if "segredo de justiça" in minusculo or "sigilo" in minusculo else "NÃO",
     }
     if TRIBUNAL["varios_reus"]:  # TRF1: vários réus, AUTOR/REU e Juízo 100% digital
-        for n, (nome_reu, doc) in enumerate(reus_da_inicial(depois[reu.start(1):]) if reu else [], 1):
+        for n, (nome_reu, doc, endereco_reu) in enumerate(reus_da_inicial(depois[reu.start(1):]) if reu else [], 1):
             sufixo = "" if n == 1 else f" {n}"
+            # ponytail: o endereço do réu não aparece na ficha (não dá para corrigir lá); só o vínculo no TRF1 usa
+            dados[f"endereço passivo{sufixo}"] = endereco_reu
             busca, sempre_reu = orgao_publico(nome_reu), nome_reu.upper() in CNPJ_SEMPRE
             doc = None if sempre_reu else doc  # como no TJMT: "Sempre" vence o CNPJ da peça (preparar e parte usam o cadastrado)
             dados[f"entidade{sufixo}"], dados[f"cnpj{sufixo}"] = nome_reu, doc and formatar_documento(doc)  # órgão público também: o CNPJ escolhe a unidade
@@ -1688,6 +1696,7 @@ def parte(d, dados, polo, n=1):
     if polo == "P":
         c_pessoa, c_nome, c_doc = chaves_do_reu(n)
     pessoa, nome = dados[c_pessoa], dados[c_nome]
+    endereco = dados.get("endereço" if polo == "A" else c_pessoa.replace("pessoa", "endereço")) or ""  # o da inicial
     doc = re.sub(r"\D", "", dados.get(c_doc) or "") or CNPJ_CONHECIDO.get(nome.upper(), "")  # conferido em preparar()
     pelo_nome = pessoa == "ÓRGÃO PÚBLICO" and TRIBUNAL["orgao_pelo_nome"]
     busca = (orgao_publico(nome) or nome) if pelo_nome else nome  # o nome que o PJe acha, e que a grade mostra
@@ -1699,7 +1708,7 @@ def parte(d, dados, polo, n=1):
     abrir_modal_parte(d, polo, dados[c_papel])
     escolher_pessoa(d, pessoa)
     if pessoa == "FÍSICA":
-        pessoa_fisica(d, nome, doc, grid, *((dados.get("endereço", ""), dados.get("raça", "")) if polo == "A" else ("", "")))
+        pessoa_fisica(d, nome, doc, grid, endereco, dados.get("raça", "") if polo == "A" else "")
     elif pessoa == "ÓRGÃO PÚBLICO":  # Jurídica + órgão público, buscado pelo CNPJ
         clicar(d, "input[id$='isOrgaoPublico1SelectOneRadio:0']")    # Órgão público? Sim
         if pelo_nome:  # TRF1: não tem busca pelo CNPJ
@@ -1712,7 +1721,7 @@ def parte(d, dados, polo, n=1):
         clicar(d, "a[id*=':preCadastroPessoaFisica_orgaoPublicoList2:0:']")
         vincular(d, "input[id$=':btnInserirOrgPub2']", grid, "MINISTÉRIO PÚBLICO")
     elif pessoa == "JURÍDICA":
-        pessoa_juridica(d, nome, doc, grid)
+        pessoa_juridica(d, nome, doc, grid, endereco)
     else:  # ENTE OU AUTORIDADE: a busca pelo nome pode trazer muitas páginas; quem escolhe é a pessoa
         visivel(d, "input[id$=':preCadastroPessoaFisica_nomeEnte']").fill(nome)
         clicar(d, "input[id$=':btnPesquisarEnte']")
@@ -1724,7 +1733,7 @@ def parte(d, dados, polo, n=1):
 SEL_RAZAO_SOCIAL = ("xpath=//*[contains(normalize-space(text()), 'Razão social da parte')]/following::select[1]")
 
 
-def pessoa_juridica(d, nome, cnpj, grid):
+def pessoa_juridica(d, nome, cnpj, grid, endereco=""):
     """Empresa (não órgão público) pelo CNPJ: pesquisa, Confirmar, escolhe a razão social, confere o endereço e
     vincula, como a pessoa física. Caminho ensinado no TRF1 em 18/12/2026 (empresas rés de verdade)."""
     clicar(d, "input[id$='isOrgaoPublico1SelectOneRadio:1']")    # Órgão público? Não
@@ -1751,7 +1760,7 @@ def pessoa_juridica(d, nome, cnpj, grid):
         avisos.append(f"{nome}: o PJe ofereceu {len(opcoes)} razões sociais ({' | '.join(opcoes)}); o robô escolheu "
                       f"'{opcoes[0]}'. Confira no rascunho.")
     aguardar(d)
-    conferir_endereco(d, nome)
+    conferir_endereco(d, nome, endereco)
     vincular(d, "input[id$=':btnInserirParteProcesso']", grid, formatar_documento(cnpj))
 
 
@@ -1818,30 +1827,33 @@ def enderecos_da_parte(d):
 
 
 def conferir_endereco(d, nome, endereco=""):
-    """Aba ENDEREÇOS da parte: precisa ter endereço cadastrado. Usa o que já está lá
-    (não clicar em 'Usar no processo': já vem marcado e clicar desmarca/dá erro). Sem nenhum, cadastra o da inicial."""
+    """Aba ENDEREÇOS da parte: precisa ter endereço cadastrado. Sem nenhum, cadastra o da inicial. No TRF1 o
+    endereço do processo é o da inicial: usa a linha com o CEP dela e, se o PJe não tem esse CEP, cadastra.
+    (No TJMT usa o que já está lá: o 'Usar no processo' já vem marcado e clicar desmarca/dá erro.)"""
     clicar(d, "[id='formInserirParteProcesso:enderecoUsuario_lbl']")
     enderecos = enderecos_da_parte(d)
-    if not enderecos:
+    cep = (partes_do_endereco(endereco) or {}).get("cep") if TRIBUNAL["marcar_endereco"] else None
+    if not enderecos or (cep and not any(cep in e for e in enderecos)):
         cadastrar_endereco(d, nome, endereco)
         enderecos = enderecos_da_parte(d)
     log(f"  Endereço(s) de {nome}: {' / '.join(enderecos)}")
-    usar_endereco_no_processo(d)
-    avisos.append(f"Endereço usado para {nome}: {enderecos[0]} (confira se está atualizado).")
+    usado = usar_endereco_no_processo(d, cep)
+    avisos.append(f"Endereço usado para {nome}: {usado} (confira se está atualizado).")
 
 
-def usar_endereco_no_processo(d):
-    """TRF1: o 'Usar no processo' do 1º endereço vem desmarcado e o PJe recusa vincular sem ele ("Selecione ao
-    menos um endereço"). No TJMT já vem marcado e clicar desmarca/dá erro: lá não mexe."""
-    if not TRIBUNAL["marcar_endereco"]:
-        return
-    linha = next(tr for tr in d.query_selector_all("table[id*='enderecoGridTabList'] tbody tr") if tr.inner_text().strip())
-    caixa = linha.query_selector("input[type='radio'], input[type='checkbox']")
-    if caixa and not caixa.is_checked():  # ponytail: sem caixa reconhecível, o vincular avisa como antes
-        destacar(caixa)
-        log("    marcar: Usar no processo")
-        caixa.click()
-        aguardar(d)
+def usar_endereco_no_processo(d, cep=None):
+    """TRF1: o 'Usar no processo' vem desmarcado e o PJe recusa vincular sem ele ("Selecione ao menos um
+    endereço"): marca a linha do `cep` (o da inicial) ou, sem ele, a 1ª. No TJMT não mexe. Devolve o endereço usado."""
+    linhas = [tr for tr in d.query_selector_all("table[id*='enderecoGridTabList'] tbody tr") if tr.inner_text().strip()]
+    linha = next((tr for tr in linhas if cep and cep in tr.inner_text()), linhas[0])
+    if TRIBUNAL["marcar_endereco"]:
+        caixa = linha.query_selector("input[type='radio'], input[type='checkbox']")
+        if caixa and not caixa.is_checked():  # ponytail: sem caixa reconhecível, o vincular avisa como antes
+            destacar(caixa)
+            log("    marcar: Usar no processo")
+            caixa.click()
+            aguardar(d)
+    return " ".join(linha.inner_text().split())
 
 
 def sugestao_do_cep(d):
@@ -1862,7 +1874,7 @@ def cadastrar_endereco(d, nome, endereco):
     if not partes:
         raise Problema(f"{nome} não tem endereço cadastrado no PJe e não achei o endereço na inicial. Cadastre o "
                        "endereço da parte no Chrome (ou preencha na ficha do cliente) e clique em Tentar de novo.")
-    log(f"  {nome} sem endereço no PJe: cadastrando o da inicial ({endereco}).")
+    log(f"  {nome}: cadastrando no PJe o endereço da inicial ({endereco}).")
     cep = visivel(d, "input[id$=':cadastroPartePessoaEnderecoCEP']")
     destacar(cep)
     cep.fill("")
@@ -1890,8 +1902,8 @@ def cadastrar_endereco(d, nome, endereco):
         elif valor(e).strip():
             log(f"    {campo}: '{valor(e).strip()}' (preenchido pelo PJe)")
     clicar(d, "input[id$=':cadastroPartePessoaEnderecobtnGravarEndereco']")
-    try:
-        esperar_ate(lambda: enderecos_da_parte(d))
+    try:  # a lista pode já ter outros endereços: espera a linha deste CEP
+        esperar_ate(lambda: any(partes["cep"] in e for e in enderecos_da_parte(d)))
     except TempoEsgotado:
         raise Problema(f"O PJe não incluiu o endereço de {nome}: {mensagens_da_tela(d, ERRO_NA_TELA) or 'sem mensagem'}. Cadastre no Chrome e "
                        "clique em Tentar de novo.")

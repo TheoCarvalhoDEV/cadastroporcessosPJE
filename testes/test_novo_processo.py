@@ -523,7 +523,7 @@ def test_parte_ministerio_publico():
 
 def test_parte_juridica_vai_pelo_cnpj_e_ente_pausa_depois_de_pesquisar():
     chamadas = []
-    with mock.patch.object(robo, "pessoa_juridica", lambda d, nome, cnpj, grid: chamadas.append((nome, cnpj))):
+    with mock.patch.object(robo, "pessoa_juridica", lambda d, nome, cnpj, grid, endereco: chamadas.append((nome, cnpj))):
         acoes, problema = rodar_parte("JURÍDICA", "EMPRESA INVENTADA LTDA", "11.222.333/0001-81")
     assert chamadas == [("EMPRESA INVENTADA LTDA", "11222333000181")] and problema is None
     acoes, problema = rodar_parte("ENTE OU AUTORIDADE", "SECRETARIA DE SAÚDE")
@@ -1739,7 +1739,7 @@ def test_parte_passiva_usa_os_campos_do_reu_n():
     dados = {"tipo passivo": "REU", "pessoa passivo": "JURÍDICA", "entidade": "A", "cnpj": "11.222.333/0001-81",
              "pessoa passivo 2": "ÓRGÃO PÚBLICO", "entidade 2": "IBAMA", "cnpj 2": None}
     acoes, procurou = rodar_parte_trf1(dados, 1)
-    assert procurou == ["11.222.333/0001-81"] and acoes[-1] == ("empresa", "A", "11222333000181", "gridPartesPoloPassivoList")
+    assert procurou == ["11.222.333/0001-81"] and acoes[-1] == ("empresa", "A", "11222333000181", "gridPartesPoloPassivoList", "")
     acoes, procurou = rodar_parte_trf1(dados, 2)
     assert procurou == ["IBAMA"] and acoes[-1][:2] == ("orgao", "IBAMA")
 
@@ -1854,6 +1854,42 @@ def test_empresa_e_vinculada_sozinha():
     assert feito == ["1", ("digitar", "11222333000181"), "pesquisarDocumentoPrincipal", "btnConfirmarCadastro",
                      ("razão social", "EMPRESA INVENTADA LTDA"),
                      "endereço", ("vincular", "11.222.333/0001-81")], feito
+
+
+def test_endereco_de_cada_reu_vem_da_inicial():
+    trecho = ("EMPRESA INVENTADA LTDA, pessoa jurídica de direito privado, inscrita no Cadastro Nacional de Pessoas "
+              "Jurídicas [CNPJ] sob o nº 11.222.333/0001-81, com endereço na Quadra Inventada, nº 05 [Bloco F. Sala nº 2], "
+              "Bairro Centro, Brasília/Distrito Federal, Código Endereçamento Postal [CEP]: 70.040-010, e INSTITUTO "
+              "NACIONAL DO SEGURO SOCIAL [INSS], autarquia federal, o que faz pelos motivos")
+    reus = robo.reus_da_inicial(trecho)
+    assert reus[0] == ("EMPRESA INVENTADA LTDA", "11.222.333/0001-81",
+                       "Quadra Inventada, nº 05 [Bloco F. Sala nº 2], Bairro Centro, Brasília/Distrito Federal, CEP 70040-010")
+    assert reus[1][0] == "INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]" and reus[1][2] is None
+
+
+def test_trf1_usa_o_endereco_com_o_cep_da_inicial():
+    """Empresa ré (TRF1, 18/12/2026): o PJe tinha 5 endereços e o robô usou o 1º; a inicial dava outro (CEP 70040-010)."""
+    def rodar(tribunal, linhas, endereco):
+        caixas = [mock.Mock(**{"is_checked.return_value": False}) for _ in linhas]
+        lista = [mock.Mock(**{"inner_text.return_value": t, "query_selector.return_value": c}) for t, c in zip(linhas, caixas)]
+        cadastrou = []
+        def cadastrar(d, nome, end):
+            cadastrou.append(end)
+            novo = mock.Mock(**{"is_checked.return_value": False})
+            caixas.append(novo)
+            lista.append(mock.Mock(**{"inner_text.return_value": "70040-010 Quadra Inventada Centro 05", "query_selector.return_value": novo}))
+        d = mock.Mock(query_selector_all=lambda s: list(lista))
+        with guardando_regras(), mock.patch.multiple(robo, clicar=lambda d, s: None, aguardar=lambda d: None,
+                                                     destacar=lambda e: None, cadastrar_endereco=cadastrar,
+                                                     avisos=[], saida=lambda linha: None):
+            robo.usar_tribunal(tribunal)
+            robo.conferir_endereco(d, "EMPRESA", endereco)
+        return cadastrou, [c.click.call_count for c in caixas]
+    end = "Quadra Inventada, nº 05, Bairro Centro, Brasília/DF, CEP 70040-010"
+    assert rodar("TRF1", ["74063-010 Avenida X", "70040-010 Quadra Inventada"], end) == ([], [0, 1])  # a do CEP
+    assert rodar("TRF1", ["74063-010 Avenida X"], end) == ([end], [0, 1])  # não tem: cadastra e usa o novo
+    assert rodar("TRF1", ["74063-010 Avenida X"], "") == ([], [1])  # inicial sem endereço: o 1º, como antes
+    assert rodar("TJMT", ["74063-010 Avenida X"], end) == ([], [0])  # TJMT: não mexe no que já está lá
 
 
 def test_alerta_de_excluir_e_recusado():
