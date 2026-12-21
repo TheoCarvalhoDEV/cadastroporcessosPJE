@@ -209,6 +209,15 @@ def test_valor_da_causa_e_o_da_ultima_mencao():
     assert lido("Do Valor da Causa: a apurar em liquidação")["valor da causa"] is None  # sem número: falta preencher
 
 
+def test_valor_da_causa_da_frase_de_fecho_vale_mais_que_mencao_depois_dela():
+    """'Dá-se à causa o valor de...' é a peça dizendo o valor; 'valor da causa' depois disso (custas, honorários
+    calculados sobre ele) vem com outros valores."""
+    depois_do_fecho = "Dá-se à causa o valor de R$ 25.000,00. Custas calculadas sobre o valor da causa, no total de R$ 500,00"
+    assert lido(depois_do_fecho)["valor da causa"] == "25.000,00"
+    dois_fechos = "Dá-se à causa o valor de R$ 10.000,00 " + "x " * 150 + "retificando, atribui-se à causa o valor de R$ 25.000,00"
+    assert lido(dois_fechos)["valor da causa"] == "25.000,00"  # dois fechos: o último
+
+
 def test_cnpj_do_reu_vem_da_peca_e_o_conhecido_so_quando_ela_nao_traz():
     com_cnpj = TEXTO_INICIAL.replace("pessoa jurídica ...", "pessoa jurídica, inscrita no [CNPJ/MF] sob o nº 03.507.415/0007 -30,")
     with mock.patch.dict(robo.CNPJ_CONHECIDO, {"ESTADO DE MATO GROSSO": "03507415000144"}, clear=True):

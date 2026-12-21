@@ -635,10 +635,12 @@ def identificar(texto, nome_arquivo):
     # "sigilo" sozinho não vale: pedir a quebra do sigilo bancário do réu não é pedir segredo no processo
     pede_segredo = re.search(r"segredo\s+de\s+justiça|sigilo\s+(?:processual|dos\s+autos)|tramit\w+\s+(?:em|sob)\s+sigilo",
                              minusculo)
-    # valor da causa: o da última menção que traz um valor. Antes dela a expressão aparece em título de sumário e em
-    # pedidos (honorários "sobre o valor da causa"), seguida de outros valores; a que fecha a peça é a que vale
-    valores = re.findall(r"(?:valor\s+da\s+causa|d[áa]-se\s+(?:à|a)\s+causa|atribui-se\s+(?:à|a)\s+causa)"
-                         r".{0,200}?R\$\s*(\d[\d.\s]*,\s*\d{2})", texto, re.I)
+    # valor da causa: o da frase de fecho ("Dá-se à causa o valor de R$ ..."), que é a peça dizendo o valor; sem ela, o da
+    # última menção a "valor da causa" que traz um valor. A expressão solta aparece em título de sumário e em pedidos
+    # (honorários e custas "sobre o valor da causa"), seguida de outros valores, por isso vale menos que o fecho
+    com_valor = r".{0,200}?R\$\s*(\d[\d.\s]*,\s*\d{2})"
+    valores = (re.findall(r"(?:d[áa]-se|atribui-se)\s+(?:à|a)\s+causa" + com_valor, texto, re.I)
+               or re.findall(r"valor\s+da\s+causa" + com_valor, texto, re.I))
     dados = {
         "endereço": endereco_no(texto),
         "nome completo": nome,
