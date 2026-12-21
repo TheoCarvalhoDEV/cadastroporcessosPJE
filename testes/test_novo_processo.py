@@ -745,7 +745,7 @@ def test_problema_pausa_direto_e_repetir():
 
 
 def test_nome_a_mais_pergunta_e_segue_quando_confirmam():
-    chamadas, cpf = [], "88135373104"
+    chamadas, cpf = [], "12345678909"
     pergunta = robo.ConfirmarNome("um nome a mais ou a menos. São a mesma pessoa?", cpf)
 
     def passa_se_confirmado(d):
@@ -770,16 +770,16 @@ def test_pessoa_fisica_pergunta_quando_o_primeiro_nome_bate():
         with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=clicar,
                                  resultado_do_cpf=lambda d: (1, receita), NOMES_CONFIRMADOS=set(confirmados)):
             try:
-                robo.pessoa_fisica(None, documento, "881.353.731-04", "grid")
+                robo.pessoa_fisica(None, documento, "123.456.789-09", "grid")
             except Exception as e:
                 return e
-    karla = ("KARLA SILVA OLIVEIRA", "KARLA SILVA OLIVEIRA SANDRINI")
-    assert isinstance(tentar(*karla), robo.ConfirmarNome) and tentar(*karla).cpf == "88135373104"
-    assert isinstance(tentar(*karla, confirmados={"88135373104"}), Passou)  # confirmado: segue
-    assert isinstance(tentar("KARLA SILVA OLIVEIRA", "KARLA SILVA OLIVEIRA"), Passou)  # igual: nem pergunta
+    ana = ("ANA SILVA OLIVEIRA", "ANA SILVA OLIVEIRA PRADO")
+    assert isinstance(tentar(*ana), robo.ConfirmarNome) and tentar(*ana).cpf == "12345678909"
+    assert isinstance(tentar(*ana, confirmados={"12345678909"}), Passou)  # confirmado: segue
+    assert isinstance(tentar("ANA SILVA OLIVEIRA", "ANA SILVA OLIVEIRA"), Passou)  # igual: nem pergunta
     ana = tentar("ANA FRANCISCA LIMA", "ANA VALERIA DA LIMA")  # caso de 17/12/2026: o nome do meio muda
     assert isinstance(ana, robo.ConfirmarNome) and "o resto muda" in str(ana)
-    outro = tentar("MARIA SOUZA", "KARLA SILVA")  # outro primeiro nome: para como antes, sem a pergunta
+    outro = tentar("MARIA SOUZA", "ANA SILVA")  # outro primeiro nome: para como antes, sem a pergunta
     assert type(outro) is robo.Problema and "Parei sem vincular" in str(outro)
 
 
@@ -811,7 +811,7 @@ class TelaDoCpf:
 def test_resultado_do_cpf_reconhece_as_tres_telas_do_pje():
     # 1º passo (dsNomeCivil ou nomeCivil, conforme a tela), 2º passo direto (pessoa já no PJe), aviso de erro
     assert robo.resultado_do_cpf(TelaDoCpf(nome1=[CampoFalso("MARIA DA SILVA")])) == (1, "MARIA DA SILVA")
-    assert robo.resultado_do_cpf(TelaDoCpf(nome2=[CampoFalso("TATIANE ALCANTARA")])) == (2, "TATIANE ALCANTARA")
+    assert robo.resultado_do_cpf(TelaDoCpf(nome2=[CampoFalso("JOANA PRADO")])) == (2, "JOANA PRADO")
     receita = "Não foi possível recuperar os dados ... Funcionalidade permitida apenas para usuários com certificado digital."
     # o aviso some da tela em 4 s: vale mesmo escondido
     assert robo.resultado_do_cpf(TelaDoCpf(aviso=[CampoFalso(""), CampoFalso(receita, False)])) == (0, receita)
@@ -831,13 +831,13 @@ def test_pessoa_fisica_segue_quando_o_pje_pula_para_o_2o_passo_e_para_no_aviso()
         with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=lambda d, s: clicados.append(s), lista=lista,
                                  resultado_do_cpf=lambda d: resultado, NOMES_CONFIRMADOS=set()):
             try:
-                robo.pessoa_fisica(None, "TATIANE ALCANTARA", "018.422.791-73", "grid")
+                robo.pessoa_fisica(None, "JOANA PRADO", "987.654.321-00", "grid")
             except Exception as e:
                 return e
-    assert isinstance(tentar((2, "TATIANE ALCANTARA")), Passou)
+    assert isinstance(tentar((2, "JOANA PRADO")), Passou)
     assert not any("btnConfirmarCadastro" in s for s in clicados)  # no 2º passo não tem o Confirmar
     erro = tentar((0, "... Funcionalidade permitida apenas para usuários com certificado digital."))
-    assert type(erro) is robo.Problema and "018.422.791-73" in str(erro) and "Certificado digital" in str(erro)
+    assert type(erro) is robo.Problema and "987.654.321-00" in str(erro) and "Certificado digital" in str(erro)
     outro = tentar((0, "CPF inválido."))
     assert type(outro) is robo.Problema and "CPF inválido." in str(outro) and "Certificado digital" not in str(outro)
     with mock.patch.object(robo, "LOGIN_CERTIFICADO", True):  # já entra com certificado: não manda trocar
@@ -909,10 +909,10 @@ def test_raca_ocultada_pelo_pje_nao_trava_o_vinculo():
         tela = SimpleNamespace(query_selector=lambda s: object() if tem_lista and "raca" in s else None)
         with mock.patch.multiple(robo, digitar=lambda *a: None, clicar=lambda d, s: None, aguardar=lambda d: None,
                                  lista=lambda d, s: SimpleNamespace(evaluate=lambda js: None),
-                                 conferir_endereco=lambda *a: None, resultado_do_cpf=lambda d: (2, "ERISON MARCHI"),
+                                 conferir_endereco=lambda *a: None, resultado_do_cpf=lambda d: (2, "PEDRO LIMA"),
                                  escolher=lambda d, s, t: feito.append(t),
                                  vincular=lambda d, b, g, n: feito.append("vinculou"), avisos=[]):
-            robo.pessoa_fisica(tela, "ERISON MARCHI", "939.118.581-91", "grid")
+            robo.pessoa_fisica(tela, "PEDRO LIMA", "111.222.333-96", "grid")
             return feito, robo.avisos[:]
     feito, avisos = tentar(False)
     assert feito == ["vinculou"] and any("ocultado" in a for a in avisos)

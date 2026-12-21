@@ -337,7 +337,7 @@ def test_pausa_no_servidor_mostra_o_rascunho():
             assert web.post("/api/responder", json={"resposta": "mesma pessoa"}).status_code == 400
             web.post("/api/responder", json={"resposta": "repetir"})
             t.join()
-            t = pausar(resultado, confirmar="88135373104")  # "São a mesma pessoa?"
+            t = pausar(resultado, confirmar="12345678909")  # "São a mesma pessoa?"
             assert app_web.estado["pausa"]["confirmar"] is True
             assert web.post("/api/responder", json={"resposta": "mesma pessoa"}).status_code == 200
             t.join()
