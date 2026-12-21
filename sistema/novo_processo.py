@@ -629,7 +629,16 @@ def identificar(texto, nome_arquivo):
     if not ativo and classe:
         ativo, passivo = (("EXEQUENTE", "EXECUTADO") if re.search(r"CUMPRIMENTO|EXECUÇÃO", classe) else
                           ("REQUERENTE", "REQUERIDO") if "JUIZADO" in classe else (None, None))
-    pede_tutela = re.search(r"tutela de urgência|tutela antecipada|antecipação de tutela|medida liminar|pedido liminar", minusculo)
+    # as formas de pedir; "preliminarmente" e "tutela" no sentido comum ("efetiva tutela") não são pedido
+    pede_tutela = re.search(r"tutela\s+(?:de\s+urgência|antecipada|antecipatória|provisória|de\s+evidência|cautelar)"
+                            r"|antecipação\s+(?:de|da|dos\s+efeitos\s+da)\s+tutela|\bliminar(?:mente)?\b", minusculo)
+    # "sigilo" sozinho não vale: pedir a quebra do sigilo bancário do réu não é pedir segredo no processo
+    pede_segredo = re.search(r"segredo\s+de\s+justiça|sigilo\s+(?:processual|dos\s+autos)|tramit\w+\s+(?:em|sob)\s+sigilo",
+                             minusculo)
+    # valor da causa: o da última menção que traz um valor. Antes dela a expressão aparece em título de sumário e em
+    # pedidos (honorários "sobre o valor da causa"), seguida de outros valores; a que fecha a peça é a que vale
+    valores = re.findall(r"(?:valor\s+da\s+causa|d[áa]-se\s+(?:à|a)\s+causa|atribui-se\s+(?:à|a)\s+causa)"
+                         r".{0,200}?R\$\s*(\d[\d.\s]*,\s*\d{2})", texto, re.I)
     dados = {
         "endereço": endereco_no(texto),
         "nome completo": nome,
@@ -642,14 +651,12 @@ def identificar(texto, nome_arquivo):
         "cpf": cpf,
         "entidade": entidade,
         "cnpj": cnpj,
-        "valor da causa": (achar(r"Do Valor da Causa.*?R\$\s*(\d[\d.\s]*,\s*\d{2})")
-                           or achar(r"(?:valor\s+da\s+causa|d[áa]-se\s+(?:à|a)\s+causa|atribui-se\s+(?:à|a)\s+causa)"
-                                    r".{0,200}?R\$\s*(\d[\d.\s]*,\s*\d{2})")),
+        "valor da causa": re.sub(r"\s", "", valores[-1]) if valores else None,
         "justiça gratuita": "SIM" if "justiça gratuita" in minusculo else None,
         "tipo ativo": ativo,
         "tipo passivo": passivo,
         "pedido de liminar ou antecipação de tutela": "SIM" if pede_tutela else "NÃO",
-        "segredo de justiça": "SIM" if "segredo de justiça" in minusculo or "sigilo" in minusculo else "NÃO",
+        "segredo de justiça": "SIM" if pede_segredo else "NÃO",
     }
     if TRIBUNAL["varios_reus"]:  # TRF1: vários réus, AUTOR/REU e Juízo 100% digital
         for n, (nome_reu, doc, endereco_reu) in enumerate(reus_da_inicial(depois[reu.start(1):]) if reu else [], 1):
