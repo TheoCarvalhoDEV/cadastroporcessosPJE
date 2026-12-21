@@ -57,6 +57,8 @@ CNPJ_SEMPRE = set()  # réus conhecidos marcados em Ajustes para usar o CNPJ cad
 # não diz: saem do DICIONARIO do escritório; o que nada identificar sai do PADRAO. Os dois são editados na interface
 # web (Configurações), que grava escritorio.json; ver carregar_escritorio(). Abaixo, os padrões do escritório JVO.
 # Dicionário: quando TODAS as frases aparecem na inicial -> assunto e matéria. Vale a 1ª entrada que servir.
+# A entrada pode ter "secundarios" (opcional): os assuntos secundários, num texto só separados por ponto e vírgula
+# (nos Ajustes, um campo para cada um).
 DICIONARIO = [
     {"frases": ["fgts"], "assunto": "10158 - FGTS/Fundo de Garantia por Tempo de Serviço",
      "materia": "DIREITO PROCESSUAL CIVIL E DO TRABALHO"},
@@ -70,7 +72,8 @@ ORGAOS_PUBLICOS = {}  # nome na inicial -> nome que o robô digita na busca (TRF
 # regras de fábrica do TJMT: usar_tribunal("TJMT") volta a elas antes de reler o escritorio.json
 _REGRAS_DE_FABRICA = copy.deepcopy((DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE))
 # campos deduzidos (palpite, não leitura): se o .docx disser outra coisa, vale o .docx sem parar
-REGRAS = ("jurisdição", "classe judicial", "assunto principal", "matéria", "competência", "tipo ativo", "tipo passivo")
+REGRAS = ("jurisdição", "classe judicial", "assunto principal", "assuntos secundários", "matéria", "competência",
+          "tipo ativo", "tipo passivo")
 ARQUIVO_MAPA = os.path.join(SISTEMA, "mapa_pje.json")
 # Anexos: nome começa com PREFIXO + número ("DOC 01] ...", "Doc. 2 - ..."); tipo do 1º e dos demais no PJe
 PREFIXO_ANEXO = "DOC"
@@ -475,12 +478,19 @@ def escolher_jurisdicao(enderecamento, jurisdicoes):
             continue
         familias.setdefault(" ".join(p[:-1]) if len(p) > 1 and p[-1] in SUFIXOS_JURISDICAO else j, []).append(j)
     achadas = [b for b in familias if comparavel("texto", b).replace(" ", "") in busca]
+    if not achadas:  # a peça escreve "NÚCLEO DE JUSTIÇA DIGITAL JUIZADOS ESPECIAIS", sem o "DOS" do PJe (17/12/2026)
+        solto = parecido(enderecamento).replace(" ", "")  # sem de/da/do/dos; só nomes compostos, que não se confundem
+        achadas = [b for b in familias if " " in b and parecido(b).replace(" ", "") in solto]
     if not achadas:
         return None
     base = max(achadas, key=len)  # "PRIMAVERA DO LESTE" e não "VERA"
     familia = familias[base]
-    for pista, sufixo in (("JUIZAD", "JUIZADOS"), ("CRIMIN", "CRIMINAL"), ("SAUDE", "SAÚDE")):
-        if pista in junto and f"{base} {sufixo}" in familia:
+    # sem a palavra JUÍZA antes de colar: colado, "JUÍZA DE DIREITO" vira "JUIZADEDIREITO" e "JUÍZA DOS FEITOS",
+    # "JUIZADOSFEITOS", e a vara ia para os juizados. Colar continua achando o "JUIZ ADO" quebrado pelo PDF.
+    # ponytail: um "JUÍZ A DOS" quebrado pelo PDF ainda engana; se aparecer, olhar o nome inteiro da vara
+    pistas = re.sub(r"\bJUIZA\b(?!\s+DOS?\s+ESPECIA)", " ", comparavel("texto", enderecamento)).replace(" ", "")
+    for pista, sufixo in (("JUIZADO", "JUIZADOS"), ("CRIMIN", "CRIMINAL"), ("SAUDE", "SAÚDE")):
+        if pista in pistas and f"{base} {sufixo}" in familia:
             return f"{base} {sufixo}"
     return next((j for j in (f"{base} CÍVEL", base) if j in familia), familia[0])
 
@@ -542,7 +552,10 @@ def identificar(texto, nome_arquivo):
         enderecamento = trecho[:30 + fim.start()] if fim else trecho[:220]
         depois = re.sub(r"^\s*ESTADO\s+DE\s+MATO\s+GROSSO", "", texto[inicio.start() + len(enderecamento):])
     # o réu e a ação logo antes dele: "...vem propor a presente AÇÃO DE COBRANÇA – FGTS em desfavor de ESTADO DE MATO GROSSO,"
-    reu = re.search(r"\s(?:em\s+desfavor|em\s+face)\s+d[eoa]s?\s+([^,]+?)\s*,", depois, re.I)
+    # sem o "de" ("em desfavor BANCO X ,", erro de digitação visto em 17/12/2026) só depois de "em desfavor" e com
+    # nome em maiúsculas: "em face disso," e "EM FACE DESTA DECISÃO," não são réu
+    reu = re.search(r"\s(?:em\s+desfavor\s+(?:d[eoa]s?\s+|(?=(?-i:[A-ZÀ-Ú]{2})))|em\s+face\s+d[eoa]s?\s+)([^,]+?)\s*,",
+                    depois, re.I)
     acao = re.split(r"\b(?:propor|ajuizar|promover|interpor|requerer|apresentar)\b",
                     depois[max(0, reu.start() - 250): reu.start()], flags=re.I)[-1] if reu else ""
 
@@ -606,6 +619,9 @@ def identificar(texto, nome_arquivo):
                         "a única do PJe com essa jurisdição, competência e classe" if len(possiveis) == 1
                         else "palpite pela competência: confira")
     assunto = ou_padrao("assunto principal", termo.get("assunto"), dicio)
+    # opcionais; os do padrão vão com o principal do padrão: a regra que achou o principal decide também os secundários
+    regra_sem_secundarios = termo.get("assunto") and not termo.get("secundarios") and "assuntos secundários" not in PADRAO_SEMPRE
+    secundarios = None if regra_sem_secundarios else ou_padrao("assuntos secundários", termo.get("secundarios"), dicio)
 
     # tipo da parte: pela palavra que a inicial usa; senão pela classe (juizado: requerente; cumprimento: exequente)
     papeis = (("exequente", "EXEQUENTE", "EXECUTADO"), ("requerente", "REQUERENTE", "REQUERIDO"))
@@ -620,6 +636,7 @@ def identificar(texto, nome_arquivo):
         "jurisdição": jurisdicao,
         "classe judicial": classe,
         "assunto principal": assunto or None,
+        "assuntos secundários": secundarios or None,
         "matéria": materia,
         "competência": competencia,
         "cpf": cpf,
@@ -834,6 +851,12 @@ def formatar_valor(valor):
     return f"{int(m[1].replace('.', '')):,}".replace(",", ".") + "," + (m[2] or "00").ljust(2, "0")
 
 
+def sem_secundarios(valor):
+    """'Nenhum', 'Não há', 'Não aplicável' no .docx ou na ficha: este processo não tem assuntos secundários, mesmo
+    que a regra de assunto ou o padrão do escritório tragam."""
+    return bool(re.fullmatch(r"(NAO( HA| TEM| SE APLICA| APLICAVEL)?|NENHUMA?)\.?", comparavel("", valor or "")))
+
+
 def erro_no_valor(campo, valor):
     """Confere o formato dos campos que o robô digita em campo com máscara. '' se estiver certo."""
     digitos = re.sub(r"\D", "", valor)
@@ -848,6 +871,16 @@ def erro_no_valor(campo, valor):
         return f"escolha um destes: {', '.join(PESSOAS)}"
     if campo == "valor da causa" and not (re.fullmatch(r"\d[\d.]*,\d{2}", valor.strip()) and digitos.strip("0")):
         return "o valor da causa precisa estar no formato 1.234,56 e ser maior que zero"
+    if campo in ("assunto principal", "assuntos secundários") and valor.strip() and not (
+            campo == "assuntos secundários" and sem_secundarios(valor)):
+        # cada assunto começa pelo código: é por ele que o robô pesquisa no PJe. Os secundários vêm num texto só,
+        # separados por ponto e vírgula (a tela mostra um campo para cada um e junta ao salvar)
+        assuntos = [a.strip() for a in re.split(r"[;\n]", valor) if a.strip()]
+        sem_codigo = next((a for a in assuntos if not re.match(r"\d", a)), "" if assuntos else valor.strip())
+        if sem_codigo:
+            return f'"{sem_codigo}" está sem o código do PJe na frente (ex.: 10158 - FGTS)'
+        if campo == "assuntos secundários" and (junto := next((a for a in assuntos if re.search(r"\s\d{3,}\s*-\s", a)), "")):
+            return f'"{junto}" tem mais de um assunto no mesmo campo: ponha cada um no seu'
     return ""
 
 
@@ -898,6 +931,9 @@ def preparar(pasta):
     if errados:
         sys.exit(f"Correção inválida: {'; '.join(errados)}")
     dados = completar_com_inicial({**do_docx, **correcoes}, inicial, fixos=correcoes)
+    for campo in ("assunto principal", "assuntos secundários"):  # venha de onde vier: sem o código o robô não acha no PJe
+        if erro := erro_no_valor(campo, dados.get(campo) or ""):
+            sys.exit(f"{campo.capitalize()}: {erro}. Corrija na ficha do cliente.")
     for c_pessoa, c_nome, c_doc in pessoas_do_processo(dados):  # cada tipo de pessoa exige um documento
         pessoa, nome = dados[c_pessoa], dados[c_nome]
         if pessoa not in PESSOAS:
@@ -1573,13 +1609,22 @@ def competencia(d, dados):
 def codigos_de_assunto(texto):
     """'1156 - DIREITO DO CONSUMIDOR, 7779 - Indenização...' -> ['1156', '7779']: o código no começo e depois de
     cada vírgula ou ponto e vírgula (no TRF1 um assunto complementar só entra depois de um que não seja)."""
-    return re.findall(r"(?:^|[,;])\s*(\d+)", texto)
+    return re.findall(r"(?:^|[,;\n])\s*(\d+)(?=\s*(?:-|[,;\n]|$))", texto)  # "Reajuste de 28,86%": o 86 não é código
 
 
 def assunto(d, dados):
-    """Para cada código, na ordem: digita, pesquisa e clica em Adicionar no resultado de baixo."""
+    """O assunto principal e depois os secundários (opcionais), na ordem: para cada código, digita, pesquisa e clica
+    em Adicionar no resultado de baixo. Um assunto sem o código na frente pausa: se fosse ignorado, o processo seria
+    protocolado sem ele."""
+    principal, secundarios = dados["assunto principal"] or "", dados.get("assuntos secundários") or ""
+    if sem_secundarios(secundarios):
+        secundarios = ""
+    erro = ("falta o assunto principal" if not principal.strip() else
+            erro_no_valor("assunto principal", principal) or erro_no_valor("assuntos secundários", secundarios))
+    if erro:
+        raise Problema(f"Assunto: {erro}. Corrija na ficha do cliente e clique em Tentar de novo.")
     clicar(d, "[id='assunto_lbl']")
-    for codigo in codigos_de_assunto(dados["assunto principal"]):
+    for codigo in codigos_de_assunto(principal) + codigos_de_assunto(secundarios):
         no_processo = f"xpath=//table[starts-with(@id,'l_processoAssuntoListList')]//td[normalize-space()='{codigo}']"
         if d.query_selector_all(no_processo):
             log(f"  O assunto {codigo} já está no processo.")
@@ -1733,34 +1778,60 @@ def parte(d, dados, polo, n=1):
 SEL_RAZAO_SOCIAL = ("xpath=//*[contains(normalize-space(text()), 'Razão social da parte')]/following::select[1]")
 
 
+TIPO_DE_EMPRESA = {"LTDA", "LIMITADA", "SA", "ME", "EPP", "EIRELI"}  # a inicial costuma escrever sem
+
+
+def mesma_empresa(nome, razao, fantasia=""):
+    """O nome da petição é o da Receita (ou o fantasia)? Sem pontuação, acento e o tipo da empresa: 'S/A' e 'S.A.',
+    'EMPRESA X' e 'EMPRESA X LTDA' são o mesmo nome."""
+    def so_letras(n):
+        palavras = (re.sub(r"[^A-Z0-9]", "", p) for p in comparavel("", n).split())
+        return "".join(p for p in palavras if p not in TIPO_DE_EMPRESA)
+    return bool(so_letras(nome)) and so_letras(nome) in (so_letras(razao), so_letras(fantasia))
+
+
 def pessoa_juridica(d, nome, cnpj, grid, endereco=""):
-    """Empresa (não órgão público) pelo CNPJ: pesquisa, Confirmar, escolhe a razão social, confere o endereço e
-    vincula, como a pessoa física. Caminho ensinado no TRF1 em 18/12/2026 (empresas rés de verdade)."""
+    """Empresa (não órgão público) pelo CNPJ: pesquisa, confere o nome da Receita, Confirmar, escolhe a razão social
+    (só o TRF1 mostra a lista), confere o endereço e vincula, como a pessoa física. Caminho visto no TJMT em 17/12/2026
+    e no TRF1 em 18/12/2026, com empresas rés de verdade."""
     clicar(d, "input[id$='isOrgaoPublico1SelectOneRadio:1']")    # Órgão público? Não
     digitar(d, "input[id$=':preCadastroPessoaFisica_nrCPJ']", cnpj)
     clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
     try:  # o PJe preenche o nome da empresa (Receita) no 1º passo
-        esperar_ate(lambda: next((e for e in d.query_selector_all("input[id$=':dsNomePJ']")
-                                  if e.is_visible() and valor(e).strip()), None))
+        passo, razao = esperar_ate(lambda: resultado_do_cpf(d))
     except TempoEsgotado:
-        raise Problema(f"O PJe não trouxe a empresa do CNPJ {cnpj}: {mensagens_da_tela(d, ERRO_NA_TELA) or 'sem mensagem'}. "
-                       f"Vincule '{nome}' à mão e clique em Continuar.")
-    clicar(d, "input[id$=':btnConfirmarCadastro']")
+        raise Problema(f"O PJe não trouxe a empresa do CNPJ {formatar_documento(cnpj)}. Vincule '{nome}' à mão e "
+                       "clique em Continuar.")
+    if not passo:
+        raise nao_trouxe("CNPJ", formatar_documento(cnpj), razao)
+    razao = razao.strip()
+    fantasia = next((valor(e).strip() for e in d.query_selector_all("input[id$=':dsNomeFantasia']")), "")
+    if not mesma_empresa(nome, razao, fantasia):  # outro nome: quem decide é a pessoa
+        if cnpj not in NOMES_CONFIRMADOS:
+            raise ConfirmarNome(f"O CNPJ {formatar_documento(cnpj)} é de '{razao}'"
+                                f"{f' (nome fantasia {fantasia!r})' if fantasia else ''} e o documento diz '{nome}'. "
+                                "É a mesma empresa?", cnpj)
+        avisos.append(f"Nome na Receita '{razao}' e no documento '{nome}': você confirmou que é a mesma empresa; "
+                      "vinculada com o nome da Receita.")
+    if passo == 1:  # direto no 2º passo (empresa que o PJe já conhece), não existe o Confirmar
+        clicar(d, "input[id$=':btnConfirmarCadastro']")
+    esperar_ate(lambda: d.query_selector("[id='formInserirParteProcesso:enderecoUsuario_lbl']"))  # o 2º passo abriu
     tipo = d.query_selector("select[id$=':tpParteAlteracao']")  # como na física: o servidor só registra com 'change'
     if tipo:
         tipo.evaluate("e => e.dispatchEvent(new Event('change'))")
         aguardar(d)
-    try:
-        opcoes = esperar_ate(lambda: opcoes_validas(d, SEL_RAZAO_SOCIAL))
-    except TempoEsgotado:
-        raise Problema(f"Não achei a lista 'Razão social da parte no processo' de '{nome}'. Escolha à mão, "
-                       "confira o endereço, clique em Vincular e depois em Continuar.")
-    escolher(d, SEL_RAZAO_SOCIAL, opcoes[0])  # ponytail: a 1ª razão social; o aviso abaixo mostra qual foi
-    if len(opcoes) > 1:
-        avisos.append(f"{nome}: o PJe ofereceu {len(opcoes)} razões sociais ({' | '.join(opcoes)}); o robô escolheu "
-                      f"'{opcoes[0]}'. Confira no rascunho.")
-    aguardar(d)
-    conferir_endereco(d, nome, endereco)
+    if d.query_selector(SEL_RAZAO_SOCIAL):  # TRF1: "Razão social da parte no processo"; o TJMT não tem a lista
+        try:
+            opcoes = esperar_ate(lambda: opcoes_validas(d, SEL_RAZAO_SOCIAL))
+        except TempoEsgotado:
+            raise Problema(f"A lista 'Razão social da parte no processo' de '{nome}' veio vazia. Escolha à mão, "
+                           "confira o endereço, clique em Vincular e depois em Continuar.")
+        escolher(d, SEL_RAZAO_SOCIAL, opcoes[0])  # ponytail: a 1ª razão social; o aviso abaixo mostra qual foi
+        if len(opcoes) > 1:
+            avisos.append(f"{nome}: o PJe ofereceu {len(opcoes)} razões sociais ({' | '.join(opcoes)}); o robô "
+                          f"escolheu '{opcoes[0]}'. Confira no rascunho.")
+        aguardar(d)
+    conferir_endereco(d, razao, endereco)
     vincular(d, "input[id$=':btnInserirParteProcesso']", grid, formatar_documento(cnpj))
 
 
@@ -1777,17 +1848,17 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
     passo, nome_receita = esperar_ate(lambda: resultado_do_cpf(d))
     if not passo:
-        raise Problema(f"O PJe não trouxe o CPF {cpf}: {nome_receita}" + (
-            " Entrando com CPF e senha, o PJe não busca CPF novo na Receita. Pule este cliente, mude em Ajustes > "
-            "Acesso ao PJe para Certificado digital e mande cadastrar de novo." if "certificado digital" in nome_receita
-            and not LOGIN_CERTIFICADO else ""))
+        raise nao_trouxe("CPF", cpf, nome_receita)
     if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):
-        if not mesma_pessoa(nome_receita, nome):
+        primeiro = [comparavel("", n).split()[:1] for n in (nome_receita, nome)]
+        if primeiro[0] != primeiro[1]:  # outro primeiro nome: mais provável o CPF estar errado
             raise Problema(f"O CPF {cpf} é de '{nome_receita}', mas o documento diz '{nome}'. Parei sem vincular.")
         digitos = re.sub(r"\D", "", cpf)
-        if digitos not in NOMES_CONFIRMADOS:  # um nome a mais ou a menos: quem decide é a pessoa
-            raise ConfirmarNome(f"O CPF {cpf} é de '{nome_receita}' e o documento diz '{nome}': um nome a mais ou a "
-                                "menos. São a mesma pessoa?", digitos)
+        if digitos not in NOMES_CONFIRMADOS:  # mesmo primeiro nome, o resto muda: quem decide é a pessoa
+            diferenca = ("um nome a mais ou a menos" if mesma_pessoa(nome_receita, nome)
+                         else "o primeiro nome é o mesmo, mas o resto muda")
+            raise ConfirmarNome(f"O CPF {cpf} é de '{nome_receita}' e o documento diz '{nome}': {diferenca}. "
+                                "São a mesma pessoa?", digitos)
         avisos.append(f"Nome na Receita '{nome_receita.strip()}' e no documento '{nome}': você confirmou que é a "
                       "mesma pessoa; vinculado com o nome da Receita.")
     nome = nome_receita.strip()  # daqui em diante, o nome como a Receita escreve
@@ -1808,10 +1879,19 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     vincular(d, "input[id$=':btnInserirParteProcesso']", grid, formatar_documento(cpf))
 
 
+def nao_trouxe(tipo, documento, aviso):
+    """O Problema de quando o PJe não acha o CPF/CNPJ pesquisado (com o que fazer se ele pedir o certificado)."""
+    return Problema(f"O PJe não trouxe o {tipo} {documento}: {aviso}" + (
+        f" Entrando com CPF e senha, o PJe não busca {tipo} novo na Receita. Pule este cliente, mude em Ajustes > "
+        "Acesso ao PJe para Certificado digital e mande cadastrar de novo." if "certificado digital" in aviso
+        and not LOGIN_CERTIFICADO else ""))
+
+
 def resultado_do_cpf(d):
-    """O que o PJe mostrou depois de Pesquisar o CPF: (1, nome) no 1º passo (o campo do nome civil muda de id),
-    (2, nome) quando abre direto o 2º passo, (0, aviso) com mensagem de erro; nada ainda: None."""
-    for passo, seletor in ((1, "input[id$=':dsNomeCivil'], input[id$=':nomeCivil']"),
+    """O que o PJe mostrou depois de Pesquisar o CPF ou o CNPJ: (1, nome) no 1º passo (o campo do nome muda de id:
+    civil na pessoa física, dsNomePJ na empresa), (2, nome) quando abre direto o 2º passo, (0, aviso) com mensagem de
+    erro; nada ainda: None."""
+    for passo, seletor in ((1, "input[id$=':dsNomeCivil'], input[id$=':nomeCivil'], input[id$=':dsNomePJ']"),
                            (2, "input[id$=':nomeDecoration:nome']")):
         campo = next((e for e in d.query_selector_all(seletor) if e.is_visible()), None)
         if campo and valor(campo).strip():
@@ -1959,6 +2039,15 @@ def documentos_no_rascunho(d):
     return int(re.match(r"\d+", total[0].inner_text().strip())[0]) if total else 0
 
 
+def aba_documentos(d):
+    """Abre a aba Incluir petições em modo 'Arquivo PDF'. Com o rascunho reaberto o PJe (TJMT e TRF1) marca 'Editor
+    de texto', e aí não mostra nem o ADICIONAR dos anexos nem o botão Assinar (visto em 16/12 e 18/12/2026)."""
+    clicar(d, "[id='novoAnexo_lbl']")
+    pdf = d.query_selector("[id='raTipoDocPrincipal:0']")
+    if pdf and not pdf.is_checked():  # já em PDF: não clica (o clique dispara AJAX à toa)
+        clicar(d, "[id='raTipoDocPrincipal:0']")
+
+
 def assinar_liberado(d):
     """Enquanto falta classificar, o botão diz 'Aguardando a classificação dos documentos'."""
     return valor(visivel(d, "#btn-assinador")) == "Assinar documento(s)"
@@ -1987,7 +2076,7 @@ def documentos(d, inicial, anexos, refazendo=False):
             campo.evaluate("e => e.blur()")
             aguardar(d)
 
-    clicar(d, "[id='novoAnexo_lbl']")
+    aba_documentos(d)
     preencher_descricao()
     d.query_selector("input[id$=':uploadDocumentoPrincipal:file']").set_input_files(inicial)
     # o campo de anexos só aparece depois que a inicial sobe
@@ -2003,6 +2092,8 @@ def documentos(d, inicial, anexos, refazendo=False):
 
 ESPERA_ASSINATURA = 180  # s: o PJeOffice pode pedir a senha do certificado A1 na tela deste computador
 PJEOFFICE_FORA = "[id='mpPJeOfficeIndisponivelContainer']"  # janela do PJe "O aplicativo PJeOffice não está disponível!"
+PJE_ASSINOU = "text=Documento(s) assinado(s) com sucesso"  # o que o PJe do TJMT mostra (15/12/2026)
+PJE_ERRO = ".rich-messages .alert-danger"  # faixa vermelha do PJe, ex.: "Erro ao tentar validar o certificado ... (CRL)"
 
 
 def assinar(d, total, cliente=""):
@@ -2013,32 +2104,42 @@ def assinar(d, total, cliente=""):
     if ja != total:
         raise Problema(f"O rascunho tem {ja} de {total} documentos da pasta: não assino pela metade. Anexe o que "
                        "falta na aba Incluir petições e clique em Repetir (ou assine à mão e clique em Continuar).")
-    clicar(d, "[id='novoAnexo_lbl']")  # a contagem fica na aba Protocolar inicial: volta para a dos documentos
+    aba_documentos(d)  # a contagem fica na aba Protocolar inicial: volta para a dos documentos
     try:
         esperar_ate(lambda: assinar_liberado(d))
     except TempoEsgotado:
         raise Problema("O botão 'Assinar documento(s)' não está disponível. Se os documentos já estão assinados, "
                        "clique em Continuar; senão, assine à mão no PJe e clique em Continuar.")
+
+    def faixa_de_erro():
+        faixa = d.query_selector(PJE_ERRO)
+        return faixa.inner_text().strip() if faixa and faixa.is_visible() else ""
+
+    ja_estava = faixa_de_erro()  # faixa de uma tentativa anterior ainda na tela: não é erro desta assinatura
     clicar(d, "#btn-assinador")
 
     def situacao():
         fora = d.query_selector(PJEOFFICE_FORA)
         if fora and fora.is_visible():
             return "sem PJeOffice"
-        if d.query_selector("text=Documento(s) assinado(s) com sucesso"):  # o que o PJe do TJMT mostra (15/12/2026)
-            return "assinado"
-        botao = d.query_selector("#btn-assinador")
-        return "assinado" if not botao or not botao.is_visible() or valor(botao) != "Assinar documento(s)" else None
+        erro = faixa_de_erro()  # antes do sucesso: assinando só uma parte, o PJe pode mostrar os dois
+        if erro and erro != ja_estava:
+            return f"erro: {erro}"
+        return "assinado" if d.query_selector(PJE_ASSINOU) else None
 
-    # "assinado" = a mensagem de sucesso do PJe, ou o botão sumiu/mudou; e continua assim 3 s depois (o PJe não
-    # reclamou do PJeOffice). A foto em erros/ ("etapa assinatura") mostra como ficou.
+    # Só a mensagem de sucesso do PJe vale como "assinado". O botão sumir não vale: com erro no meio (16/12/2026, o
+    # PJe não conseguiu validar o certificado, "CRL ... Read timed out") ele some com 7 de 15 documentos assinados.
     try:
-        fim = esperar_ate(lambda: situacao() and (time.sleep(3) or situacao()), ESPERA_ASSINATURA, 1)
+        fim = esperar_ate(situacao, ESPERA_ASSINATURA, 1)
     except TempoEsgotado:
-        raise Problema(f"O PJeOffice não terminou de assinar em {ESPERA_ASSINATURA // 60} minutos. Confira se ele "
-                       "pediu a senha do certificado; se já assinou, clique em Continuar.")
+        raise Problema(f"O PJe não mostrou 'Documento(s) assinado(s) com sucesso' em {ESPERA_ASSINATURA // 60} "
+                       "minutos. Confira se o PJeOffice pediu a senha do certificado e se todos os documentos estão "
+                       "assinados no PJe; se estão, clique em Continuar, senão clique em Repetir.")
     if fim == "sem PJeOffice":
         raise Problema("O PJeOffice não está aberto neste computador. Abra o PJeOffice e clique em Repetir.")
+    if fim != "assinado":
+        raise Problema(f"O PJe deu erro ao assinar e pode ter assinado só uma parte dos documentos ({fim[6:]}). "
+                       "Clique em Repetir para assinar o que falta (ou assine à mão no PJe e clique em Continuar).")
     aguardar(d)
     guardar_tela(cliente, "assinatura")  # prova do que o PJe mostrou depois de assinar
     log("Documentos assinados pelo PJeOffice.")
@@ -2050,12 +2151,7 @@ def continuar_documentos(d, anexos, ja, total):
     faltam = anexos[ja - 1:]
     nomes = "; ".join(os.path.basename(a) for a in faltam)
     log(f"  O rascunho já tem {ja} de {total} documentos. Continuando do {os.path.basename(faltam[0])}...")
-    clicar(d, "[id='novoAnexo_lbl']")
-    pdf = d.query_selector("[id='raTipoDocPrincipal:0']")  # TRF1: reaberto, volta em "Editor de texto"
-    if pdf and not pdf.is_checked():  # o ADICIONAR dos anexos só aparece em "Arquivo PDF"
-        log("    marcar: Arquivo PDF")
-        pdf.click()
-        aguardar(d)
+    aba_documentos(d)
     try:
         esperar_ate(lambda: d.query_selector_all("input.dz-hidden-input"))
     except TempoEsgotado:
@@ -2325,6 +2421,8 @@ if __name__ == "__main__":
     log(f"Pasta: {os.path.basename(pasta)}")
     for chave in CAMPOS_OBRIGATORIOS:
         log(f"  {chave}: {cliente['dados'][chave]}  ({cliente['origem'][chave]})")
+    if cliente["dados"].get("assuntos secundários"):
+        log(f"  assuntos secundários: {cliente['dados']['assuntos secundários']}  ({cliente['origem']['assuntos secundários']})")
     log(f"  inicial: {os.path.basename(cliente['inicial'])}")
     for k, a in enumerate(cliente["anexos"]):
         log(f"  anexo: {os.path.basename(a)} -> {tipo_do_anexo(k)}")

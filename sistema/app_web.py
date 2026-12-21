@@ -29,7 +29,8 @@ COR_PADRAO = "#5A33F0"  # o roxo do logo (marca/)
 
 CAMPOS = [  # (chave do robô, nome na tela) - mesma ordem do Corrigir dados da janela antiga
     ("matéria", "Matéria"), ("jurisdição", "Jurisdição"), ("competência", "Competência"),
-    ("classe judicial", "Classe judicial"), ("assunto principal", "Assunto"),
+    ("classe judicial", "Classe judicial"), ("assunto principal", "Assunto principal"),
+    ("assuntos secundários", "Assuntos secundários"),
     ("tipo ativo", "Polo ativo: tipo da parte"), ("pessoa ativo", "Polo ativo: tipo de pessoa"),
     ("nome completo", "Polo ativo: nome"), ("cpf", "Polo ativo: CPF/CNPJ"), ("endereço", "Polo ativo: endereço"), ("raça", "Polo ativo: raça/cor"),
     ("tipo passivo", "Polo passivo: tipo da parte"), ("pessoa passivo", "Polo passivo: tipo de pessoa"),
@@ -471,6 +472,10 @@ def salvar_escritorio():
         for outro, pasta in pastas.items():
             if outro != sigla and pasta and mesma(novo["pasta_clientes"], pasta):
                 abort(400, f"Use outra pasta para os clientes do {sigla}: essa é a do {outro}.")
+    # assuntos das regras e do padrão: mesmo formato que a ficha exige (uma regra errada pausaria todo cadastro)
+    assuntos = [(c, t.get(k)) for t in novo.get("dicionario", []) for c, k in (("assunto principal", "assunto"), ("assuntos secundários", "secundarios"))]
+    assuntos += [(c, novo.get("padrao", {}).get(c)) for c in ("assunto principal", "assuntos secundários")]
+    erros += [f"{NOMES[c]}: {e}" for c, v in assuntos if (e := robo.erro_no_valor(c, str(v or "")))]
     if erros:
         abort(400, "Confira: " + "; ".join(erros) + ".")
     novo["pausa_segundos"] = float(novo.get("pausa_segundos") or 0)

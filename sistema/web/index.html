@@ -1411,7 +1411,7 @@ $("#parar").addEventListener("click", async () => {
 
 // ---------- ficha do cliente: linhas abertas (rótulo, origem e valor); o editor abre ao clicar ----------
 const BLOCOS = [
-  ["Processo", [["Matéria", "matéria"], ["Jurisdição", "jurisdição"], ["Competência", "competência"], ["Classe judicial", "classe judicial"], ["Assunto", "assunto principal"]]],
+  ["Processo", [["Matéria", "matéria"], ["Jurisdição", "jurisdição"], ["Competência", "competência"], ["Classe judicial", "classe judicial"], ["Assunto principal", "assunto principal"], ["Assuntos secundários", "assuntos secundários"]]],
   ["Polo ativo", [["Nome", "nome completo"], ["CPF/CNPJ", "cpf"], ["Tipo de pessoa", "pessoa ativo"], ["Tipo da parte", "tipo ativo"], ["Endereço", "endereço"], ["Raça/cor", "raça"]]],
   ["Polo passivo", [["Réu", "entidade"], ["CPF/CNPJ no PJe", "cnpj"], ["Tipo de pessoa", "pessoa passivo"], ["Tipo da parte", "tipo passivo"]]],
   ["Características", [["Justiça gratuita", "justiça gratuita"], ["Liminar ou tutela", "pedido de liminar ou antecipação de tutela"], ["Segredo de justiça", "segredo de justiça"], ["Prioridade", "prioridade de processo"], ["Valor da causa", "valor da causa"]]],
@@ -1500,6 +1500,7 @@ function valorMostrado(chave, v) {
   if (SIM_NAO.includes(chave)) return v ? (/^S/i.test(v) ? "Sim" : "Não") : "";
   if (chave === "prioridade de processo") return semPrioridade(v) ? "Nenhuma" : titulo(v);
   if (chave === "valor da causa") return v ? "R$ " + v.replace(/^R\$\s*/, "") : "";
+  if (chave === "assuntos secundários") return semSecundarios(v) ? "Nenhum" : String(v || "").split(/[;\n]/).map(s => s.trim()).filter(Boolean).join("\n");  // um por linha
   return titulo(v);
 }
 // o que a ficha manda para /corrigir: o mesmo que o formulário antigo mandava (valor achado nas opções do PJe, SIM/NÃO)
@@ -1682,7 +1683,7 @@ function linhaDoCampo(rotulo, chave, ocupado, nova) {
       "aria-expanded": "false", disabled: ocupado, onclick: () => abrirCampo(chave) },
     h("span", { class: "row g-8" }, h("span", { class: "t-sm t-2" }, rotulo),
       og ? h("span", { class: og[0] + " sp", title: longo || og[2] }, ic(og[1]), og[2]) : null),
-    h("span", { class: "fr-v" }, mostrado || "—"),
+    h("span", { class: "fr-v", style: "white-space:pre-line" }, mostrado || "—"),
     dica ? h("span", { class: "t-sm t-2 fr-h" }, dica) : null);
   const ed = h("div");
   f.linhas[chave] = [btn, ed, rotulo];
@@ -1725,6 +1726,15 @@ function editorDe(chave, textoOk = "Salvar") {
       h("div", { class: "row wrap g-6", role: "group", "aria-labelledby": "ed-rot" },
         curtas.map(([valor, texto]) => h("button", { class: "opt", type: "button", "aria-pressed": String(valor === marcado), onclick: () => salvar(valor) }, texto)),
         h("button", { class: "btn btn-g btn-sm", type: "button", onclick: fechar }, "Cancelar")), erro);
+  }
+  if (chave === "assuntos secundários") {  // opcional; apagar tudo quando a regra, o padrão ou o .docx trazem: "Nenhum"
+    const ok = () => { const c = f.campos[chave] || {}, novo = grupo.valor(); salvar(!novo && (c.docx || c.inicial) ? "Nenhum" : novo); };
+    const grupo = camposDeAssuntos(v, () => { editando = true; erro.hidden = true; }, ok);
+    return h("div", { class: "ed", onkeydown: tecla },
+      h("span", { class: "t-xs t-2 b ed-l" }, "Corrigir " + rotulo + ": um assunto em cada campo (opcional)"), grupo,
+      h("div", { class: "row g-6" }, h("button", { class: "btn btn-p", type: "button", onclick: ok }, textoOk),
+        h("button", { class: "btn btn-g", type: "button", onclick: fechar }, "Cancelar")),
+      erro);
   }
   const op = opcoesDe(chave), lista = op && op.length;
   let controle;
@@ -2038,7 +2048,7 @@ function destacarNaPeticao(rolar) {
 // ---------- robô do escritório: andamento das 6 etapas, pausa e rascunho pronto ----------
 const registro = h("div", { class: "log mono", role: "log", "aria-label": "Registro detalhado do robô" });
 let registroAberto = false, modoRobo = "", R = {}, dispensado = "";
-const DESCRICAO_ETAPA = { "Dados iniciais": "Órgão, matéria, jurisdição, competência e classe", "Assuntos": "O assunto principal do processo",
+const DESCRICAO_ETAPA = { "Dados iniciais": "Órgão, matéria, jurisdição, competência e classe", "Assuntos": "O assunto principal e os secundários",
   "Partes - polo ativo": "Quem pede: o cliente", "Partes - polo passivo": "Contra quem: o réu",
   "Características": "Gratuidade, liminar, segredo, prioridade e valor", "Petições e documentos": "A petição inicial e os anexos" };
 function classeDaLinha(l) {
@@ -2234,7 +2244,9 @@ function cartaoPausa(p) {
         h("figcaption", { class: "row t-xs t-3", style: "padding:8px 12px;border-top:1px solid var(--line)" }, ic("camera", "ic-sm"), "Foto da tela do PJe tirada pelo robô quando ele parou")) : null,
       h("div", { class: "col g-14 min-0", style: "flex:1 1 280px" },
         h("div", { class: "col g-4" }, h("span", { class: "lbl" }, "O que aconteceu"), h("p", { class: "quebra" }, `Na etapa ${nomeEtapa(p.nome)}: ${p.problema}`)),
-        h("div", { class: "col g-4" }, h("span", { class: "lbl" }, "O que você pode fazer"), h("p", { class: "t-2" }, p.confirmar
+        h("div", { class: "col g-4" }, h("span", { class: "lbl" }, "O que você pode fazer"), h("p", { class: "t-2" }, p.confirmar && /CNPJ/.test(p.problema)
+          ? "Se for a mesma empresa (ex.: a petição usa o nome fantasia ou um nome antigo), clique em “Sim, é a mesma empresa”: o robô vincula pelo CNPJ com o nome da Receita e continua. Se não for, pule este cliente e confira o CNPJ na ficha."
+          : p.confirmar
           ? "Se for a mesma pessoa (ex.: sobrenome de casamento), clique em “Sim, é a mesma pessoa”: o robô vincula pelo CPF com o nome da Receita e continua. Se não for, pule este cliente e confira o CPF na ficha."
           : cfg.servidor
           ? "Tentar de novo: muitas vezes o PJe só demorou para carregar. Se não der, abra o rascunho no seu PJe, resolva lá e clique em “Já resolvi no meu PJe, continuar”."
@@ -2242,7 +2254,7 @@ function cartaoPausa(p) {
         feitas.length ? h("div", { class: "row t-sm t-2 a-ini" }, ic("check", "ic-sm t-ok"), h("span", {}, `Já está salvo no rascunho: ${juntar(feitas)}.`)) : null,
         cfg.servidor && p.rascunho ? h("a", { href: p.rascunho, target: "_blank", rel: "noopener", class: "link-ac" }, ic("link", "ic-sm"), "Abrir o rascunho no PJe") : null)),
     R.botoesPausa = h("div", { class: "row wrap pausa-botoes" },
-      p.confirmar ? botaoPausa("btn-p", "check", "Sim, é a mesma pessoa", "mesma pessoa") : botaoPausa("btn-p", "refresh", "Tentar de novo", "repetir"), continuar,
+      p.confirmar ? botaoPausa("btn-p", "check", /CNPJ/.test(p.problema) ? "Sim, é a mesma empresa" : "Sim, é a mesma pessoa", "mesma pessoa") : botaoPausa("btn-p", "refresh", "Tentar de novo", "repetir"), continuar,
       botaoPausa("btn-g", "skip", "Pular este cliente", "pular")),
     h("div", { class: "row t-xs t-2 pausa-rodape" }, ic("bell", "ic-sm"), "Enquanto o robô espera, a aba do navegador mostra “(1) O robô precisa de você”."));
 }
@@ -2484,10 +2496,12 @@ function cfgAvancado() {
       h("div", { class: "col g-4" },
         h("div", { class: "row wrap" }, h("h2", { class: "h2", id: "aj-sabe" }, "O que o robô sabe"), null),
         h("p", { class: "t-sm t-2" }, "Regras que o robô usa para identificar cada processo. Mexa só se souber o que está fazendo.")),
-      grupoDeRegras("Assunto pelo texto da inicial", "Quando todas as palavras de uma regra aparecem na inicial, o robô usa o assunto e a matéria dela. Vale a primeira que servir; maiúscula e acento não importam. Separe as palavras com ponto e vírgula.",
+      grupoDeRegras("Assunto pelo texto da inicial", "Quando todas as palavras de uma regra aparecem na inicial, o robô usa o assunto principal, os secundários (opcionais) e a matéria dela. Vale a primeira que servir; maiúscula e acento não importam. Separe as palavras com ponto e vírgula.",
         listaDeRegras(dicionario, [["frases", "Palavras na inicial", { placeholder: "ex.: dano moral; banco" }],
-          ["assunto", "Assunto (código - nome)", { placeholder: "ex.: 10433 - Indenização por Dano Moral" }], ["materia", "Matéria", { opcoesPje: materias }]],
-          { tipo: "Assunto", mostrar: r => [r.frases, r.assunto + (r.materia ? ` (${titulo(r.materia)})` : "")], textoNovo: "Adicionar regra de assunto", vazio: "Nenhuma regra ainda." })),
+          ["assunto", "Assunto principal (código - nome)", { placeholder: "Principal, ex.: 10433 - Indenização por Dano Moral" }],
+          ["secundarios", "Assuntos secundários (opcional)", { assuntos: true }],
+          ["materia", "Matéria", { opcoesPje: materias }]],
+          { tipo: "Assunto", mostrar: r => [r.frases, r.assunto + (r.secundarios ? ` + ${r.secundarios.split(/[;\n]/).map(s => s.trim()).filter(Boolean).join(", ")}` : "") + (r.materia ? ` (${titulo(r.materia)})` : "")], textoNovo: "Adicionar regra de assunto", vazio: "Nenhuma regra ainda." })),
       grupoDeRegras("Réus conhecidos", "CNPJ com que o robô procura a parte no PJe (ex.: Estado de Mato Grosso). Normalmente vale o CNPJ da inicial e este só entra quando ela não traz; marque “Sempre” para usar este mesmo que a inicial traga outro.",
         listaDeRegras(partes, [["nome", "Nome como aparece na inicial", { placeholder: "ESTADO DE MATO GROSSO" }],
           ["cnpj", "CNPJ no PJe", { class: "in mono", inputmode: "numeric", placeholder: "00.000.000/0000-00" }],
@@ -2527,6 +2541,7 @@ function listaDeRegras(lista, colunas, { tipo, mostrar, textoNovo, vazio }) {
     const c = opcoes ? h("select", { class: "in", onchange: aoMudar }, h("option", { value: "" }, "Escolha"),
         opcoes.map(([v, t]) => h("option", { value: v, selected: v === par[chave] }, t)))
       : opcoesPje ? escolha(chave, par[chave], opcoesPje(), { aoMudar })
+      : attrs.assuntos ? camposDeAssuntos(par[chave], v => { par[chave] = v; mudou(); })
       : h("input", { class: "in", value: par[chave] || "", ...attrs, oninput: aoMudar });
     c.setAttribute("aria-label", nome);
     return c;
@@ -2813,6 +2828,35 @@ function ligado(chave, attrs = {}, tratar = v => v, depois) {
 function campo(rotulo, controle, dica) {
   return h("label", { class: "col campo" }, h("span", { class: "in-l m-0" }, rotulo), controle, dica ? h("span", { class: "t-xs t-3" }, dica) : null);
 }
+// assuntos secundários: um campo por assunto, com "+ Adicionar" e um X em cada. No arquivo continuam num texto só,
+// separados por ponto e vírgula (o formato que o robô, o .docx e as correções já usam); quem digita não vê o separador.
+// `aoMudar(texto)` a cada mudança; `.valor()` devolve o texto do momento.
+function camposDeAssuntos(valor, aoMudar, aoEnter) {
+  const itens = (semSecundarios(valor) ? "" : String(valor || "")).split(/[;\n]/).map(s => s.trim()).filter(Boolean);
+  if (!itens.length) itens.push("");
+  const caixa = h("div", { class: "col g-6", style: "flex:1 1 280px;min-width:0", role: "group", "aria-label": "Assuntos secundários" });
+  const juntar = () => itens.map(s => s.trim()).filter(Boolean).join("; ");
+  const desenhar = focar => {
+    encher(caixa, itens.map((s, i) => h("div", { class: "row g-6" },
+        h("input", { class: "in grow", value: s, autocomplete: "off", "aria-label": `Assunto secundário ${i + 1}`,
+          placeholder: "Código e nome, ex.: 7779 - Dano Material",
+          oninput: ev => { itens[i] = ev.target.value; aoMudar(juntar()); },
+          onkeydown: ev => { if (ev.key === "Enter" && aoEnter) { ev.preventDefault(); aoEnter(); } } }),
+        h("button", { class: "ib", type: "button", "aria-label": `Tirar o assunto secundário ${i + 1}`, onclick: () => {
+          itens.splice(i, 1);
+          if (!itens.length) itens.push("");
+          aoMudar(juntar()); desenhar(Math.min(i, itens.length - 1));
+        } }, ic("x")))),
+      h("button", { class: "btn btn-sm self-ini", type: "button", onclick: () => { itens.push(""); desenhar(itens.length - 1); } },
+        ic("plus", "ic-sm"), "Adicionar assunto secundário"));
+    if (focar >= 0) caixa.querySelectorAll("input")[focar].focus();
+  };
+  desenhar(-1);
+  caixa.valor = juntar;
+  return caixa;
+}
+// "Nenhum", "Não há"...: o processo não tem secundários (o mesmo que sem_secundarios do robô)
+const semSecundarios = v => /^(NAO( HA| TEM| SE APLICA| APLICAVEL)?|NENHUMA?)\.?$/.test(String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase());
 const CORES = [["#5A33F0", "roxo do Autus"], ["#1E3A63", "azul-marinho"], ["#2F55E8", "azul"], ["#0F5F5A", "verde-petróleo"], ["#7A1F2B", "vinho"], ["#8A5A12", "bronze"],
   ["#2B2F36", "grafite"], ["#0B5C8A", "azul-oceano"], ["#3F5F1E", "verde-oliva"]];
 function seletorDeCor(rotuloId) {
@@ -2985,8 +3029,13 @@ function cfgPadrao() {
   return [h("p", { class: "t-sm t-2" }, "O que o robô usa quando a petição inicial não diz. Deixe em “Identificar pela inicial” o que muda de um processo para outro. Normalmente o que estiver na inicial vale mais que o padrão; marque “Usar este” para o padrão valer mesmo assim. O .docx e a ficha de cada cliente continuam podendo trocar tudo."),
     h("div", { class: "grade-2" }, comSempre("matéria", campo("Matéria", sel.m)), comSempre("jurisdição", campo("Jurisdição", sel.j)),
       comSempre("competência", campo("Competência", sel.c)), comSempre("classe judicial", campo("Classe judicial", sel.k))),
-    comSempre("assunto principal", campo("Assunto principal", h("input", { class: "in", value: p["assunto principal"] || "", placeholder: "Identificar pelas regras de assunto",
-      oninput: ev => { p["assunto principal"] = ev.target.value; mudou(); } }), "Código e nome, ex.: 10158 - FGTS. Mais de um, na ordem do PJe (o complementar depois): 7780, 7779")),
+    h("div", { class: "grade-2" },
+      comSempre("assunto principal", campo("Assunto principal", h("input", { class: "in", value: p["assunto principal"] || "",
+        placeholder: "Identificar pelas regras de assunto", oninput: ev => { p["assunto principal"] = ev.target.value; mudou(); } }),
+        "Código e nome, ex.: 10158 - FGTS")),
+      comSempre("assuntos secundários", h("div", { class: "col campo" }, h("span", { class: "in-l m-0" }, "Assuntos secundários (opcional)"),
+        camposDeAssuntos(p["assuntos secundários"], v => { p["assuntos secundários"] = v; mudou(); }),
+        h("span", { class: "t-xs t-3" }, "Um assunto em cada campo, na ordem do PJe (o complementar depois).")))),
     campo("Raça/cor quando a ficha não diz", ligado("raca_padrao"), "O PJe exige este campo para pessoa física.")];
 }
 
@@ -3045,7 +3094,7 @@ async function carregarEscritorio() {
   rotulos = Object.entries(cfg.rotulos_docx).map(([rotulo, campo]) => ({ rotulo, campo }));
   partes = Object.entries(cfg.partes_conhecidas).map(([nome, cnpj]) => ({ nome, cnpj, quando: (cfg.cnpj_sempre || []).includes(nome) ? "sempre" : "peca" }));
   orgaos = Object.entries(cfg.orgaos_publicos || {}).map(([nome, busca]) => ({ nome, busca }));
-  dicionario = cfg.dicionario.map(t => ({ frases: t.frases.join("; "), assunto: t.assunto || "", materia: t.materia || "" }));
+  dicionario = cfg.dicionario.map(t => ({ frases: t.frases.join("; "), assunto: t.assunto || "", secundarios: t.secundarios || "", materia: t.materia || "" }));
   pjeDigitado = { cpf: cfg.pje.cpf, senha: "", totp_key: "" };
   haMudancas = false;
   aplicarIdentidade(); aplicarServidor(); mostrarBarraSalvar();
@@ -3533,8 +3582,8 @@ async function salvarConfig() {
     rotulos_docx: Object.fromEntries(rotulos.filter(r => r.rotulo.trim() && r.campo).map(r => [r.rotulo.trim().toLowerCase(), r.campo])),
     partes_conhecidas: Object.fromEntries(partes.filter(p => p.nome.trim()).map(p => [p.nome.trim().toUpperCase(), p.cnpj])),
     cnpj_sempre: partes.filter(p => p.nome.trim() && p.quando === "sempre").map(p => p.nome.trim().toUpperCase()),
-    dicionario: dicionario.filter(t => t.frases.trim() || t.assunto.trim() || t.materia).map(t => ({
-      frases: t.frases.split(";").map(f => f.trim()).filter(Boolean), assunto: t.assunto.trim(), materia: t.materia })),
+    dicionario: dicionario.filter(t => t.frases.trim() || t.assunto.trim() || t.secundarios.trim() || t.materia).map(t => ({
+      frases: t.frases.split(";").map(f => f.trim()).filter(Boolean), assunto: t.assunto.trim(), secundarios: t.secundarios.trim(), materia: t.materia })),
     padrao: Object.fromEntries(Object.entries(cfg.padrao).filter(([, v]) => v)),
     padrao_sempre: (cfg.padrao_sempre || []).filter(c => cfg.padrao[c]), pje: pjeDigitado };
   delete corpo.orgaos_publicos;  // vem do cfg; só o TRF1 manda a lista editada (TJMT não tem órgãos públicos)

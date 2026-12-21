@@ -7,6 +7,8 @@ import re
 import tempfile
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sistema"))  # o código
+# pasta de dados vazia: sem isto os testes leem os Ajustes de verdade deste computador (assinar no fim, "Usar este")
+os.environ["ROBO_DADOS"] = tempfile.mkdtemp()
 from unittest import mock
 import docx
 from playwright.sync_api import TimeoutError as TimeoutException
@@ -22,7 +24,7 @@ robo.DICIONARIO = [
 robo.PADRAO = {}
 
 OBRIGATORIOS = {c: "X" for c in robo.CAMPOS_OBRIGATORIOS if not c.startswith("pessoa ")} | {
-    "cpf": "111.444.777-35", "valor da causa": "1.000,00", "entidade": "ESTADO DE MATO GROSSO"}
+    "cpf": "111.444.777-35", "valor da causa": "1.000,00", "entidade": "ESTADO DE MATO GROSSO", "assunto principal": "10158 - FGTS"}
 
 
 def pasta_de_cliente(campos):
@@ -237,6 +239,40 @@ def test_regra_fgts_juizado():
     assert juizado("VÁRZEA GRANDE") == "VÁRZEA GRANDE JUIZADOS"
     assert juizado("SINOP") == "SINOP JUIZADOS"  # qualquer comarca do PJe, sem tabela
     assert juizado("GOTHAM") is None  # comarca que o PJe não tem: fica para escolher
+    # caso de 17/12/2026: a peça escreve sem o "DOS" que o PJe põe no nome; caía no padrão "CUIABÁ CÍVEL"
+    with mock.patch.object(robo, "PADRAO", {"jurisdição": "CUIABÁ CÍVEL"}):
+        d, motivos = robo.identificar(texto.replace("DIGITAL DOS JUIZADOS", "DIGITAL JUIZADOS"), "X [Ação].pdf")
+    assert d["jurisdição"] == "NÚCLEO DE JUSTIÇA DIGITAL DOS JUIZADOS ESPECIAIS" and "endereçamento" in motivos["jurisdição"]
+    assert d["competência"] == "Juizado Especial de Fazenda Pública"  # e a competência sai da jurisdição certa
+    assert d["classe judicial"] == "PROCEDIMENTO DO JUIZADO ESPECIAL DA FAZENDA PÚBLICA (14695)"
+
+
+def test_juiza_de_direito_nao_vira_juizado():
+    """Caso de 17/12/2026: colado, 'JUÍZA DE DIREITO' vira 'JUIZADEDIREITO', que contém 'JUIZAD', e a vara
+    cível ia para os JUIZADOS. Com 'JUIZ de Direito' não acontecia."""
+    jurisdicoes = {"CÁCERES", "CÁCERES JUIZADOS"}
+    vara = "EXCELENTÍSSIM A SENHOR A DOUTOR A JUÍZA DE DIREITO D A VARA CÍVEL DA COMARCA DE CÁCERES"
+    assert robo.escolher_jurisdicao(vara, jurisdicoes) == "CÁCERES"
+    assert robo.escolher_jurisdicao(vara.replace("JUÍZA DE DIREITO D A", "JUÍZA DA"), jurisdicoes) == "CÁCERES"
+    assert robo.escolher_jurisdicao(vara.replace("JUÍZA DE DIREITO D A", "JUÍZA DOS FEITOS DA"), jurisdicoes) == "CÁCERES"
+    juizado = vara.replace("D A VARA CÍVEL", "DO JUIZADO ESPECIAL CÍVEL")
+    assert robo.escolher_jurisdicao(juizado, jurisdicoes) == "CÁCERES JUIZADOS"
+    assert robo.escolher_jurisdicao(juizado.replace("JUIZADO", "JUIZ ADO"), jurisdicoes) == "CÁCERES JUIZADOS"  # PDF quebrou
+    assert robo.escolher_jurisdicao(juizado.replace("JUIZADO", "JUIZA DO"), jurisdicoes) == "CÁCERES JUIZADOS"  # idem
+
+
+def test_reu_sem_o_de_depois_de_em_desfavor():
+    """Caso de 17/12/2026: a peça diz 'em desfavor BANCO X' e a ficha saía sem réu e sem CNPJ."""
+    texto = ("EXCELENTÍSSIMA JUÍZA DE DIREITO DA VARA CÍVEL DA COMARCA DE CÁCERES ESTADO DE MATO GROSSO FULANO DE TAL , "
+             "brasileiro, vem propor a presente AÇÃO DE REPETIÇÃO DE INDÉBITO em desfavor BANCO EXEMPLO SA , pessoa "
+             "jurídica de direito privado, inscrita no [CNPJ] sob o nº 11.222.333/0001 -81, com sede ... Em face disso, "
+             "requer a procedência.")
+    d = robo.identificar(texto, "X [Ação].pdf")[0]
+    assert (d["entidade"], d["cnpj"]) == ("BANCO EXEMPLO SA", "11.222.333/0001-81")
+    sem_reu = robo.identificar(texto.replace("em desfavor BANCO EXEMPLO SA ,", "contra o banco,"), "X [Ação].pdf")[0]
+    assert sem_reu["entidade"] is None  # "Em face disso," não é réu: sem "de", só vale nome em maiúsculas
+    gritado = texto.replace("em desfavor BANCO EXEMPLO SA ,", "contra o banco,").replace("Em face disso,", "EM FACE DESTA DECISÃO,")
+    assert robo.identificar(gritado, "X [Ação].pdf")[0]["entidade"] is None  # sem "de" só depois de "em desfavor"
 
 
 def test_identifica_processos_de_outros_tipos():
@@ -471,21 +507,27 @@ def test_parte_orgao_publico_pelo_cnpj():
 
 def rodar_assinatura(depois_do_clique, no_rascunho=20):
     """assinar() de 20 documentos com o PJe trocado: depois do clique, a página fica como `depois_do_clique` diz
-    ('sumiu': o botão some; 'sem PJeOffice': o PJe mostra a janela do PJeOffice indisponível).
+    ('sucesso': a mensagem do PJe; 'sumiu': o botão some sem mensagem; 'erro': o botão some e o PJe mostra a faixa
+    vermelha; 'sem PJeOffice': o PJe mostra a janela do PJeOffice indisponível).
     `no_rascunho` = quantos documentos o PJe mostra na aba Protocolar inicial."""
     clicou = []
-    botao, janela = mock.Mock(), mock.Mock()
-    botao.is_visible.return_value = janela.is_visible.return_value = True
+    botao, janela, faixa = mock.Mock(), mock.Mock(), mock.Mock()
+    botao.is_visible.return_value = janela.is_visible.return_value = faixa.is_visible.return_value = True
+    faixa.inner_text.return_value = ("Erro ao tentar validar o certificado Can not verify Certificate Revocation "
+                                     "List (CRL). Reason: Read timed out")
     def achar(seletor):
-        if not clicou:
+        if depois_do_clique == "erro antigo" and seletor == robo.PJE_ERRO:
+            return faixa  # a faixa já estava na tela antes do clique e continua lá
+        if "#btn-assinador" not in clicou:
             return botao if seletor == "#btn-assinador" else None
         if depois_do_clique == "sem PJeOffice":
             return janela if seletor == robo.PJEOFFICE_FORA else botao
-        return None
+        return {"sucesso": {robo.PJE_ASSINOU: mock.Mock()}, "erro": {robo.PJE_ERRO: faixa},
+                "sucesso e erro": {robo.PJE_ASSINOU: mock.Mock(), robo.PJE_ERRO: faixa}}.get(depois_do_clique, {}).get(seletor)
     d = mock.Mock(query_selector=achar)
     with mock.patch.multiple(robo, assinar_liberado=lambda d: True, clicar=lambda d, s: clicou.append(s),
                              valor=lambda e: "Assinar documento(s)", aguardar=lambda d: None,
-                             documentos_no_rascunho=lambda d: no_rascunho,
+                             documentos_no_rascunho=lambda d: no_rascunho, ESPERA_ASSINATURA=0,
                              guardar_tela=lambda *a: None, log=lambda *a: None), \
          mock.patch.object(robo.time, "sleep", lambda s: None):
         try:
@@ -496,10 +538,42 @@ def rodar_assinatura(depois_do_clique, no_rascunho=20):
 
 
 def test_assinar_clica_e_espera_o_pjeoffice():
-    clicou, problema = rodar_assinatura("sumiu")
+    clicou, problema = rodar_assinatura("sucesso")
     assert clicou == ["[id='novoAnexo_lbl']", "#btn-assinador"] and problema is None
     clicou, problema = rodar_assinatura("sem PJeOffice")
     assert clicou[-1] == "#btn-assinador" and "PJeOffice não está aberto" in str(problema)
+
+
+def test_erro_do_pje_ao_assinar_pausa_em_vez_de_dar_por_assinado():
+    # dois casos de 16/12/2026: o PJe não conseguiu validar o certificado (CRL), assinou 7 de 15, o botão
+    # sumiu e o robô deu por assinado
+    clicou, problema = rodar_assinatura("erro")
+    assert clicou[-1] == "#btn-assinador"
+    assert "Certificate Revocation List" in str(problema) and "Repetir" in str(problema)
+    # faixa vermelha que já estava na tela antes do clique (tentativa anterior) não é erro desta assinatura
+    clicou, problema = rodar_assinatura("sucesso e erro")  # assinou só uma parte: a faixa de erro vale mais
+    assert "deu erro ao assinar" in str(problema)
+    clicou, problema = rodar_assinatura("erro antigo")
+    assert clicou[-1] == "#btn-assinador" and "deu erro ao assinar" not in str(problema)
+
+
+def test_botao_sumir_sem_a_mensagem_de_sucesso_nao_conta_como_assinado():
+    # caso de 17/12/2026: tela em branco depois do clique, nem sucesso nem erro
+    clicou, problema = rodar_assinatura("sumiu")
+    assert clicou[-1] == "#btn-assinador" and "assinado(s) com sucesso" in str(problema)
+
+
+def test_aba_documentos_volta_para_arquivo_pdf():
+    """Rascunho reaberto: o PJe marca 'Editor de texto' e esconde anexos e o botão Assinar. O robô marca 'Arquivo PDF'."""
+    def abrir(pdf_marcado):
+        clicou = []
+        radio = SimpleNamespace(is_checked=lambda: pdf_marcado)
+        d = SimpleNamespace(query_selector=lambda s: radio if s == "[id='raTipoDocPrincipal:0']" else None)
+        with mock.patch.object(robo, "clicar", lambda d, s: clicou.append(s)):
+            robo.aba_documentos(d)
+        return clicou
+    assert abrir(False) == ["[id='novoAnexo_lbl']", "[id='raTipoDocPrincipal:0']"]
+    assert abrir(True) == ["[id='novoAnexo_lbl']"]  # já em PDF: não clica (o clique dispara AJAX à toa)
 
 
 def test_nao_assina_se_falta_documento_no_rascunho():
@@ -528,6 +602,59 @@ def test_parte_juridica_vai_pelo_cnpj_e_ente_pausa_depois_de_pesquisar():
     assert chamadas == [("EMPRESA INVENTADA LTDA", "11222333000181")] and problema is None
     acoes, problema = rodar_parte("ENTE OU AUTORIDADE", "SECRETARIA DE SAÚDE")
     assert ("clicar", "input[id$=':btnPesquisarEnte']") in acoes and problema
+
+
+def test_empresa_e_vinculada_sozinha_pelo_cnpj():
+    """TJMT (17/12/2026): Pesquisar traz razão social e nome fantasia; Confirmar abre o 2º passo, sem a lista de razão
+    social do TRF1; o endereço é o de conferir_endereco; 'Vincular parte ao processo' é o mesmo botão da pessoa física."""
+    cnpj, receita = "11222333000181", "FINANCEIRA INVENTADA S.A. CREDITO, FINANCIAMENTO E INVESTIMENTO"
+
+    def rodar(documento, razao=receita, fantasia="FINANCEIRA INVENTADA", confirmados=(), passo=1):
+        acoes = []
+        grava = lambda tipo: (lambda d, *a: acoes.append((tipo,) + a))
+        segundo_passo = lambda s: mock.Mock() if "enderecoUsuario_lbl" in s else None  # TJMT: sem a lista de razão social
+        d = mock.Mock(query_selector_all=lambda s: [CampoFalso(fantasia)] if "dsNomeFantasia" in s else [],
+                      query_selector=segundo_passo)
+        with mock.patch.multiple(robo, clicar=grava("clicar"), digitar=grava("digitar"), vincular=grava("vincular"),
+                                 conferir_endereco=grava("endereço"), aguardar=lambda d: None, saida=lambda l: None,
+                                 resultado_do_cpf=lambda d: (passo, razao) if razao else (0, "CNPJ não encontrado na Receita."),
+                                 NOMES_CONFIRMADOS=set(confirmados), avisos=[]):
+            try:
+                robo.pessoa_juridica(d, documento, cnpj, "grid", "Rua Inventada, CEP 78000-000")
+                return acoes, None, list(robo.avisos)
+            except robo.Problema as e:
+                return acoes, e, []
+
+    # a petição escreve "S/A" e sem vírgula; a Receita, "S.A." e com vírgula: é o mesmo nome, nem pergunta
+    acoes, problema, avisos = rodar("FINANCEIRA INVENTADA S/A CRÉDITO FINANCIAMENTO E INVESTIMENTO")
+    assert problema is None and [a[:2] for a in acoes] == [
+        ("clicar", "input[id$='isOrgaoPublico1SelectOneRadio:1']"), ("digitar", "input[id$=':preCadastroPessoaFisica_nrCPJ']"),
+        ("clicar", "input[id$=':pesquisarDocumentoPrincipal']"), ("clicar", "input[id$=':btnConfirmarCadastro']"),
+        ("endereço", receita), ("vincular", "input[id$=':btnInserirParteProcesso']")]
+    assert acoes[-2][2] == "Rua Inventada, CEP 78000-000"  # o endereço da inicial vai para a conferência
+    assert acoes[-1][2:] == ("grid", "11.222.333/0001-81")  # confere na grade pelo CNPJ formatado
+    assert rodar("Financeira Inventada")[1] is None  # o nome fantasia também serve
+    assert rodar("EMPRESA INVENTADA", razao="EMPRESA INVENTADA LTDA", fantasia="")[1] is None  # sem o LTDA: o mesmo
+    # sem nome fantasia no PJe, um nome que não bate (ou que some ao tirar a pontuação) não passa por igual a "vazio"
+    for sem_fantasia in ("BANCO INVENTADO S.A.", "---", "LTDA"):
+        assert isinstance(rodar(sem_fantasia, fantasia="")[1], robo.ConfirmarNome)
+    # se o PJe abrir direto o 2º passo (como faz com pessoa física que já conhece), não existe o Confirmar para clicar
+    acoes, problema, _ = rodar("FINANCEIRA INVENTADA", passo=2)
+    assert problema is None and acoes[-1][0] == "vincular" and not any("btnConfirmarCadastro" in a[1] for a in acoes)
+    # outro nome: pergunta antes de confirmar; respondido que sim, vincula e avisa
+    acoes, problema, _ = rodar("BANCO INVENTADO S.A.")
+    assert isinstance(problema, robo.ConfirmarNome) and problema.cpf == cnpj and "11.222.333/0001-81" in str(problema)
+    assert "BANCO INVENTADO S.A." in str(problema) and receita in str(problema) and len(acoes) == 3  # parou no Pesquisar
+    acoes, problema, avisos = rodar("BANCO INVENTADO S.A.", confirmados={cnpj})
+    assert problema is None and acoes[-1][0] == "vincular" and any("BANCO INVENTADO S.A." in a for a in avisos)
+    # o PJe não achou o CNPJ: para sem vincular
+    acoes, problema, _ = rodar("FINANCEIRA", razao="")
+    assert type(problema) is robo.Problema and "CNPJ não encontrado" in str(problema) and acoes[-1][0] == "clicar"
+
+
+def test_resultado_do_cpf_reconhece_o_nome_da_empresa():
+    tela = mock.Mock(query_selector_all=lambda s: [CampoFalso("FINANCEIRA INVENTADA S.A.")] if "dsNomePJ" in s else [])
+    assert robo.resultado_do_cpf(tela) == (1, "FINANCEIRA INVENTADA S.A.")
 
 
 def test_parte_ja_vinculada_nao_abre_o_modal():
@@ -632,7 +759,7 @@ def test_nome_a_mais_pergunta_e_segue_quando_confirmam():
         assert robo.NOMES_CONFIRMADOS == {cpf}
 
 
-def test_pessoa_fisica_pergunta_so_quando_falta_ou_sobra_um_nome():
+def test_pessoa_fisica_pergunta_quando_o_primeiro_nome_bate():
     class Passou(Exception):
         pass
 
@@ -650,7 +777,9 @@ def test_pessoa_fisica_pergunta_so_quando_falta_ou_sobra_um_nome():
     assert isinstance(tentar(*karla), robo.ConfirmarNome) and tentar(*karla).cpf == "88135373104"
     assert isinstance(tentar(*karla, confirmados={"88135373104"}), Passou)  # confirmado: segue
     assert isinstance(tentar("KARLA SILVA OLIVEIRA", "KARLA SILVA OLIVEIRA"), Passou)  # igual: nem pergunta
-    outro = tentar("MARIA SOUZA", "KARLA SILVA")  # outra pessoa: para como antes, sem a pergunta
+    ana = tentar("ANA FRANCISCA LIMA", "ANA VALERIA DA LIMA")  # caso de 17/12/2026: o nome do meio muda
+    assert isinstance(ana, robo.ConfirmarNome) and "o resto muda" in str(ana)
+    outro = tentar("MARIA SOUZA", "KARLA SILVA")  # outro primeiro nome: para como antes, sem a pergunta
     assert type(outro) is robo.Problema and "Parei sem vincular" in str(outro)
 
 
@@ -794,6 +923,74 @@ def test_raca_ocultada_pelo_pje_nao_trava_o_vinculo():
 def test_pular_cliente():
     resultado, _, _ = rodar(seis(e4=etapa(robo.Problema("CPF de outra pessoa"))), respostas=["pular"])
     assert isinstance(resultado, SystemExit) and "CPF de outra pessoa" in str(resultado)
+
+
+def test_assunto_principal_entra_primeiro_e_depois_os_secundarios():
+    no_processo, digitado = ["10433"], []  # a grade de cima da aba Assuntos e o que foi pesquisado
+    d = mock.Mock(query_selector_all=lambda s: [c for c in no_processo if f"='{c}'" in s])
+
+    def visivel(d_, seletor, timeout=30):
+        if "codAssuntoTrf" in seletor:
+            return mock.Mock(fill=digitado.append)
+        return mock.Mock(click=lambda: no_processo.append(robo.re.search(r"='(\d+)'", seletor)[1]))  # Adicionar
+
+    with mock.patch.object(robo, "clicar"), mock.patch.object(robo, "aguardar"), mock.patch.object(robo, "visivel", visivel):
+        robo.assunto(d, {"assunto principal": "10158 - FGTS/Fundo de Garantia",
+                         "assuntos secundários": "10433 - Indenização por Dano Moral ;9517;"})
+        assert digitado == ["10158", "9517"] and no_processo == ["10433", "10158", "9517"]  # o 10433 já estava: pulado
+        robo.assunto(d, {"assunto principal": "10158 - FGTS"})  # secundários são opcionais
+        for nenhum in ("Nenhum", "Não há", "NÃO APLICÁVEL"):  # o .docx ou a ficha dizendo que não tem
+            robo.assunto(d, {"assunto principal": "10158 - FGTS", "assuntos secundários": nenhum})
+            assert robo.erro_no_valor("assuntos secundários", nenhum) == ""
+        errados = ({"assunto principal": "FGTS"}, {"assunto principal": ";"},
+                   {"assunto principal": "10999 - Outro", "assuntos secundários": "10888 - Mais um; Dano Moral"})
+        for errado in errados:  # assunto sem código: pausa, não some em silêncio
+            try:
+                robo.assunto(d, errado)
+                assert False
+            except robo.Problema as e:
+                assert "código" in str(e)
+        assert digitado == ["10158", "9517"]  # e não adiciona nem os que estavam certos
+    assert robo.erro_no_valor("assuntos secundários", "10433 - Dano Moral; 9517") == ""
+    # um por linha (célula do .docx): nenhum fica de fora sem aviso; dois no mesmo campo pausa
+    assert robo.codigos_de_assunto("10433 - Dano Moral\n7780 - Dano Material") == ["10433", "7780"]
+    assert "código" in robo.erro_no_valor("assuntos secundários", "10433 - Dano Moral\nOutro")
+    assert "mais de um" in robo.erro_no_valor("assuntos secundários", "10433 - Dano Moral e 7780 - Dano Material")
+    assert robo.codigos_de_assunto("10350 - Reajuste de 28,86%") == ["10350"]  # número com vírgula no nome não é código
+    assert robo.codigos_de_assunto("1156 - DIREITO DO CONSUMIDOR, 7779 - Indenização") == ["1156", "7779"]
+    assert not robo.sem_secundarios("Não-Cumulatividade") and robo.sem_secundarios("Nenhuma.")  # o texto inteiro
+    assert "código" in robo.erro_no_valor("assuntos secundários", "10433 - Dano Moral; Outro")
+    assert "código" in robo.erro_no_valor("assunto principal", "FGTS")
+    assert "assuntos secundários" not in robo.CAMPOS_OBRIGATORIOS and "assunto principal" in robo.CAMPOS_OBRIGATORIOS
+
+
+def test_nenhum_tira_os_secundarios_da_regra_e_assunto_sem_codigo_para_antes_do_pje():
+    with mock.patch.object(robo, "dados_da_inicial", lambda c: {"assuntos secundários": "7780 - Outro"}):  # a regra dá
+        assert robo.preparar(pasta_de_cliente(OBRIGATORIOS))["dados"]["assuntos secundários"] == "7780 - Outro"
+        cliente = robo.preparar(pasta_de_cliente(OBRIGATORIOS | {"assuntos secundários": "Não há"}))  # este cliente não tem
+        assert cliente["dados"]["assuntos secundários"] == "Não há"
+        for campo in ("assunto principal", "assuntos secundários"):  # sem o código: avisa antes de abrir o PJe
+            try:
+                robo.preparar(pasta_de_cliente(OBRIGATORIOS | {campo: "Dano Moral"}))
+                assert False
+            except SystemExit as e:
+                assert "código" in str(e)
+
+
+def test_regra_de_assunto_e_padrao_dao_os_secundarios():
+    regra = [{"frases": ["fazenda"], "assunto": "9517 - Título Executivo", "secundarios": "10433 - Dano Moral; 7780", "materia": "M"}]
+    assert robo.identificar(TEXTO_INICIAL, "X.pdf")[0]["assuntos secundários"] is None  # ninguém disse: fica vazio
+    with mock.patch.object(robo, "DICIONARIO", regra):
+        d, motivos = robo.identificar(TEXTO_INICIAL, "X.pdf")
+        assert d["assuntos secundários"] == "10433 - Dano Moral; 7780" and motivos["assuntos secundários"].startswith("dicionário")
+    with mock.patch.object(robo, "PADRAO", {"assuntos secundários": "1 - Outro"}):
+        # os secundários do padrão vão com o principal do padrão: a regra que achou o principal, sem secundários, vale
+        assert robo.identificar(TEXTO_INICIAL, "X.pdf")[0]["assuntos secundários"] is None
+        with mock.patch.object(robo, "PADRAO_SEMPRE", {"assuntos secundários"}):  # "Usar este": vale mesmo assim
+            assert robo.identificar(TEXTO_INICIAL, "X.pdf")[0]["assuntos secundários"] == "1 - Outro"
+        with mock.patch.object(robo, "DICIONARIO", []):  # nenhuma regra serviu: vale o padrão
+            d, motivos = robo.identificar(TEXTO_INICIAL, "X.pdf")
+            assert d["assuntos secundários"] == "1 - Outro" and motivos["assuntos secundários"] == "padrão do escritório"
 
 
 class PJeFalso:
@@ -1079,12 +1276,13 @@ def test_documentos_parciais_continua_de_onde_parou():
 def test_rascunho_reaberto_em_editor_de_texto_volta_para_arquivo_pdf():
     # TRF1: reaberto, o rascunho mostra "Editor de texto"; o ADICIONAR dos anexos só aparece em "Arquivo PDF"
     estado = {"pdf": False}
-    radio = mock.Mock(is_checked=lambda: estado["pdf"], click=lambda: estado.update(pdf=True))
+    radio = mock.Mock(is_checked=lambda: estado["pdf"])
     pagina = mock.Mock(query_selector=lambda s: radio if s == "[id='raTipoDocPrincipal:0']" else None,
                        query_selector_all=lambda s: ([mock.Mock()] if estado["pdf"] else []) if s == "input.dz-hidden-input"
                        else [mock.Mock()] if s == ".dz-preview" else [])
     enviados, contagem = [], iter([2, 3])
-    with mock.patch.multiple(robo, documentos_no_rascunho=lambda d: next(contagem), clicar=lambda d, s: None,
+    clicar = lambda d, s: estado.update(pdf=True) if s == "[id='raTipoDocPrincipal:0']" else None
+    with mock.patch.multiple(robo, documentos_no_rascunho=lambda d: next(contagem), clicar=clicar,
                              aguardar=lambda d: None, visivel=lambda d, s: mock.Mock(evaluate=lambda js: "Assinar documento(s)"),
                              adicionar_anexo=lambda d, i, a, linha: enviados.append(a), saida=lambda linha: None):
         robo.documentos(pagina, "inicial.pdf", ["DOC 01].pdf", "DOC 02].pdf"], refazendo=True)
@@ -1842,13 +2040,14 @@ def test_empresa_e_vinculada_sozinha():
         r = condicao()
         return r if r else (_ for _ in ()).throw(robo.TempoEsgotado("x"))
     nome_pj = mock.Mock(is_visible=lambda: True)
-    d = mock.Mock(query_selector_all=lambda s: [nome_pj] if s.endswith("dsNomePJ']") else [], query_selector=lambda s: None)
+    d = mock.Mock(query_selector_all=lambda s: [nome_pj] if s.endswith("dsNomePJ']") else [],
+                  query_selector=lambda s: mock.Mock() if "enderecoUsuario_lbl" in s or s == robo.SEL_RAZAO_SOCIAL else None)
     with mock.patch.multiple(robo, clicar=lambda d, s: feito.append(re.search(r"[\w:]+(?='\])", s)[0].split(":")[-1]),
                              digitar=lambda d, s, t: feito.append(("digitar", t)), esperar_ate=esperar,
                              valor=lambda e: "EMPRESA INVENTADA LTDA", aguardar=lambda d: None,
                              opcoes_validas=lambda d, s: ["EMPRESA INVENTADA LTDA", "OUTRA"],
                              escolher=lambda d, s, t: feito.append(("razão social", t)),
-                             conferir_endereco=lambda d, nome, endereco="": feito.append("endereço"),
+                             conferir_endereco=lambda d, nome, endereco="": feito.append("endereço"), avisos=[],
                              vincular=lambda d, b, g, n: feito.append(("vincular", n)), saida=lambda linha: None):
         robo.pessoa_juridica(d, "EMPRESA INVENTADA", "11222333000181", "gridPolo")
     assert feito == ["1", ("digitar", "11222333000181"), "pesquisarDocumentoPrincipal", "btnConfirmarCadastro",

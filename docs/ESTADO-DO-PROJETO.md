@@ -128,6 +128,19 @@ com janela, em `http://127.0.0.1:8765`. Os dados ficam em `dados_do_escritorio/`
 - No TRF1, o endereço de cada parte é o da inicial (a linha com o CEP dela; se o PJe não tem, o robô cadastra).
 - O TJMT foi conferido com 15 fichas e listas reais: saem iguais às de antes da mudança.
 
+### Assuntos secundários e correções do TJMT (17/12 e 21/12)
+- **Assuntos secundários** (opcionais) ao lado do assunto principal (obrigatório): na ficha, no padrão do escritório e
+  nas regras de assunto, um campo para cada assunto ("+ Adicionar assunto secundário"). "Nenhum" na ficha ou no
+  .docx tira os que a regra ou o padrão trariam. O robô adiciona o principal e depois os secundários; assunto sem o
+  código do PJe na frente para antes de abrir o PJe.
+- **Empresa ré vinculada sozinha também no TJMT**, pela mesma função do TRF1. Nome diferente do da Receita (sem contar
+  pontuação, acento e LTDA/S.A./ME/EPP/EIRELI): pergunta "É a mesma empresa?".
+- **Juíza de direito** não vira mais "Juizado"; **"em desfavor BANCO X"** sem o "de" acha o réu.
+- **Assinatura:** só a mensagem de sucesso do PJe conta como assinado; erro do PJe no meio (ex.: o certificado não
+  validou) pausa pedindo Repetir.
+- **Pessoa física:** pergunta "São a mesma pessoa?" também quando o primeiro nome bate e o resto muda.
+- Rascunho reaberto em "Editor de texto" volta para "Arquivo PDF" antes de anexar e de assinar.
+
 ### No ar e no Google Cloud
 - Servidor na versão `e230054`. Os commits `53487e2` e `b4871f3` (login com o Google e páginas legais) estão no
   GitHub, mas **ainda não foram publicados** no servidor.
