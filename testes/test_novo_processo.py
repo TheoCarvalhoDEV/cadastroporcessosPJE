@@ -171,6 +171,44 @@ TEXTO_INICIAL = ("EXCELENTÍSSIMO SENHOR DOUTOR JUIZ DE DIREITO DA VARA ESPECIAL
                  "R$ 8.333,31")
 
 
+def lido(trecho):
+    """O que identificar() tira de TEXTO_INICIAL com `trecho` no lugar do fim ('Do Valor da Causa ... R$ 8.333,31')."""
+    return robo.identificar(TEXTO_INICIAL.replace("Do Valor da Causa ... R$ 8.333,31", trecho), "x.pdf")[0]
+
+
+def test_segredo_de_justica_so_quando_a_peca_pede():
+    """'Sigilo' sozinho não basta: pedir a quebra do sigilo bancário do réu não é pedir segredo no processo."""
+    assert lido("requer a quebra do sigilo bancário e fiscal do executado")["segredo de justiça"] == "NÃO"
+    assert lido("nada sobre o assunto")["segredo de justiça"] == "NÃO"
+    for pede in ("requer que o feito tramite em segredo de justiça", "requer a decretação do sigilo processual",
+                 "requer a tramitação sob sigilo"):
+        assert lido(pede)["segredo de justiça"] == "SIM", pede
+
+
+def test_pedido_de_liminar_nas_formas_em_que_a_peca_pede():
+    campo = "pedido de liminar ou antecipação de tutela"
+    for pede in ("requer a concessão de tutela de urgência", "requer a tutela provisória de urgência",
+                 "requer a antecipação dos efeitos da tutela", "seja concedida tutela de evidência",
+                 "requer, liminarmente, a suspensão dos descontos", "requer a concessão de liminar inaudita altera pars"):
+        assert lido(pede)[campo] == "SIM", pede
+    # nas iniciais reais: "preliminarmente" e "tutela" no sentido comum não são pedido
+    for nao_pede in ("Preliminarmente, quanto à alegada prevenção", "meios capazes de propiciar sua adequada e efetiva tutela"):
+        assert lido(nao_pede)[campo] == "NÃO", nao_pede
+
+
+def test_valor_da_causa_e_o_da_ultima_mencao():
+    """A expressão aparece antes em título de sumário e em pedidos (honorários 'sobre o valor da causa'), seguida de
+    outros valores; a que vale é a que fecha a peça."""
+    sumario = ("Do Valor da Causa " + "x " * 150 + "danos morais de R$ 10.000,00 " + "x " * 150
+               + "Dá-se à causa o valor de R$ 25.000,00")
+    assert lido(sumario)["valor da causa"] == "25.000,00"
+    honorarios = ("honorários de 20% sobre o valor da causa, além de R$ 3.000,00 de danos materiais " + "x " * 150
+                  + "Atribui-se à causa o valor de R$ 25.000,00")
+    assert lido(honorarios)["valor da causa"] == "25.000,00"
+    assert lido("Do Valor da Causa ... R$ 8.333,31")["valor da causa"] == "8.333,31"  # uma menção só: como antes
+    assert lido("Do Valor da Causa: a apurar em liquidação")["valor da causa"] is None  # sem número: falta preencher
+
+
 def test_cnpj_do_reu_vem_da_peca_e_o_conhecido_so_quando_ela_nao_traz():
     com_cnpj = TEXTO_INICIAL.replace("pessoa jurídica ...", "pessoa jurídica, inscrita no [CNPJ/MF] sob o nº 03.507.415/0007 -30,")
     with mock.patch.dict(robo.CNPJ_CONHECIDO, {"ESTADO DE MATO GROSSO": "03507415000144"}, clear=True):
