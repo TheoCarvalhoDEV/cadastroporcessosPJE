@@ -2266,13 +2266,23 @@ def abrir_rascunho(d, id_rascunho):
 
 
 def guardar_tela(nome_cliente, etapa):
-    """Foto e HTML da página em erros/, para ver depois o que o PJe mostrou. Devolve o caminho da foto ('' se não deu)."""
+    """Foto e HTML da página em erros/, para ver depois o que o PJe mostrou. Devolve o caminho da foto ('' se não deu).
+    Só guarda página da Justiça: o que o Chrome mostrar de outro lugar (um link que levou para fora, o robô de outro
+    escritório em 127.0.0.1) não pode ir para erros/, que o usuário baixa. Confere antes e depois de fotografar,
+    porque a página pode trocar no meio."""
     base = os.path.join(DADOS, "erros", f"{time.strftime('%Y-%m-%d %H%M%S')} - {nome_cliente} - etapa {etapa}")
+    da_justica = lambda: LINK_DA_JUSTICA.fullmatch(navegador_atual.url)
     try:
+        if not da_justica():
+            return ""
+        foto, html = navegador_atual.screenshot(), navegador_atual.content()
+        if not da_justica():
+            return ""
         os.makedirs(os.path.dirname(base), exist_ok=True)
-        navegador_atual.screenshot(path=base + ".png")
+        with open(base + ".png", "wb") as f:
+            f.write(foto)
         with open(base + ".html", "w", encoding="utf-8") as f:
-            f.write(navegador_atual.content())
+            f.write(html)
         return base + ".png"
     except Exception:  # Chrome fechado: fica sem foto
         return ""
