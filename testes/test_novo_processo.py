@@ -1187,6 +1187,59 @@ def test_rascunho_salvo_que_nao_abre_mais_cria_outro():
     assert robo.rascunho_salvo(pasta) == "123"  # criou outro e guardou
 
 
+def test_rascunho_salvo_que_falha_uma_vez_ao_abrir_nao_cria_outro():
+    """Um 'Erro inesperado' ao reabrir o rascunho pode ser só um soluço do PJe: o robô tenta de novo antes de criar outro."""
+    pasta = tempfile.mkdtemp()
+    robo.salvar_rascunho(pasta, "999")
+    chrome, etapa1, tentativas = ChromeFalso(), [], []
+
+    def abre_na_segunda(id_):
+        tentativas.append(id_)
+        if len(tentativas) == 1:
+            chrome.url = "https://pje.tjmt.jus.br/pje/errorUnexpected.seam"
+            raise TimeoutException("não abriu")
+        chrome.url = "https://pje.tjmt.jus.br/pje/Processo/update.seam?idProcesso=999"
+    with mock.patch.multiple(robo, ETAPAS=seis(e1=etapa(cria_rascunho, chamadas=etapa1)), navegador=lambda: chrome,
+                             navegador_atual=chrome, recuperar=abre_na_segunda, guardar_tela=lambda *a: "",
+                             saida=lambda linha: None):
+        robo.cadastrar(dict(CLIENTE, pasta=pasta))
+    assert tentativas == ["999", "999"] and etapa1 == [] and robo.rascunho_salvo(pasta) == "999"
+
+
+class TelaNovoProcesso:
+    """Tela Novo processo em que, depois do Incluir, a tela do rascunho não aparece."""
+    url = ""
+
+    def goto(self, url):
+        self.url = url
+
+    def query_selector(self, seletor):
+        return seletor == "[id='form_lbl']"  # a aba Dados iniciais está; a de Assuntos nunca chega
+
+
+def incluir_sem_abrir_o_rascunho(url_depois_do_incluir):
+    """dados_iniciais() até o Incluir, que deixa o Chrome em url_depois_do_incluir. Devolve o erro que sair."""
+    def sem_espera(condicao, *a):
+        return condicao() or (_ for _ in ()).throw(robo.TempoEsgotado("x"))
+    with mock.patch.multiple(robo, escolher=lambda *a: None, competencia=lambda *a: None, esperar_ate=sem_espera,
+                             clicar=lambda d, seletor: setattr(d, "url", url_depois_do_incluir)):
+        try:
+            robo.dados_iniciais(TelaNovoProcesso(), {"matéria": "x", "jurisdição": "y", "classe judicial": "PROCEDIMENTO (7)"})
+        except Exception as e:
+            return e
+
+
+def test_incluir_que_nao_abre_o_rascunho_pausa_em_vez_de_clicar_de_novo():
+    """Sem o número do rascunho na página não dá para saber se o Incluir criou: pausa (falha técnica refaria o clique)."""
+    erro = incluir_sem_abrir_o_rascunho("https://pje.tjmt.jus.br/pje/Processo/cadastrar.seam")
+    assert type(erro) is robo.Problema and "Incluir" in str(erro)
+
+
+def test_incluir_que_criou_o_rascunho_e_demorou_continua_falha_tecnica():
+    """Com o número na página, a demora segue como falha técnica: cadastrar() continua desse rascunho."""
+    assert isinstance(incluir_sem_abrir_o_rascunho(URL_COM_RASCUNHO), robo.TempoEsgotado)
+
+
 def test_parar_nao_vira_falha():
     resultado, recuperou, perguntas = rodar(seis(e2=etapa(SystemExit("Parado pelo usuário."))))
     assert isinstance(resultado, SystemExit) and not recuperou and not perguntas

@@ -1584,8 +1584,16 @@ def dados_iniciais(d, dados):
     competencia(d, dados)
     codigo = re.search(r"\((\d+)\)", dados["classe judicial"])[1]
     escolher(d, "select[id$=':classeJudicialCombo']", f"({codigo})")
-    clicar(d, "input[id$=':incluiProcessoButton']")  # cria o rascunho
-    esperar_ate(lambda: d.query_selector("[id='assunto_lbl']"), 40)
+    try:
+        clicar(d, "input[id$=':incluiProcessoButton']")  # cria o rascunho
+        esperar_ate(lambda: d.query_selector("[id='assunto_lbl']"), 40)
+    except Exception:
+        if id_do_rascunho(d):  # criou e a tela demorou: cadastrar() continua dele
+            raise
+        # falha técnica aqui faria o robô refazer a etapa e clicar em Incluir de novo: rascunho repetido
+        raise Problema("O PJe não abriu o rascunho depois do Incluir: não sei se ele chegou a ser criado. Confira no PJe a "
+                       "lista de processos não protocolados: se apareceu um rascunho novo deste cliente, exclua-o. Depois "
+                       "clique em Tentar de novo.") from None
 
 
 def competencia(d, dados):
@@ -2313,15 +2321,18 @@ def continuar_rascunho(pasta):
     id_rascunho = rascunho_salvo(pasta)
     if not id_rascunho:
         return None
-    try:
-        recuperar(id_rascunho)
-    except Exception as e:
+    for _ in range(2):  # um "Erro inesperado" só pode ser soluço do PJe: sumiu é quando se repete
         try:
-            sumiu = "errorUnexpected" in navegador_atual.url
+            recuperar(id_rascunho)  # na 2ª vez espera ESPERA_PJE_FORA antes, porque a página é a de erro
+            break
         except Exception:
-            sumiu = False
-        if not sumiu:
-            raise
+            try:
+                sumiu = "errorUnexpected" in navegador_atual.url
+            except Exception:
+                sumiu = False
+            if not sumiu:
+                raise
+    else:
         log(f"  O rascunho {id_rascunho} não abre mais no PJe (excluído ou protocolado): vou criar outro.")
         return None
     log(f"Continuando o rascunho que o robô já tinha criado: {URL_RASCUNHO.format(id_rascunho)}")
