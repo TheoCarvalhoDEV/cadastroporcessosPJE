@@ -1076,6 +1076,23 @@ def configurar(pagina, link="https://sso.cloud.pje.jus.br/auth/realms/pje/login-
         return robo.configurar_codigo(pagina, pedir_link, guardar), guardado, pedidos
 
 
+def test_link_que_leva_para_fora_da_justica_para_sem_deixar_a_pagina_na_tela():
+    """O link é da Justiça, mas redireciona para outro lugar (ex.: o robô de outro escritório, em 127.0.0.1): o robô
+    para e sai da página, para ela não ir para a foto da parada."""
+    class Redireciona(PJeFalso):
+        def goto(self, url):
+            super().goto(url)
+            if "action-token" in url:
+                self.url, self.tela = "http://127.0.0.1:8802/api/autenticador/qr", "pedido"
+    pagina = Redireciona("codigo")
+    try:
+        configurar(pagina)
+        assert False, "devia parar"
+    except SystemExit as e:
+        assert "fora do PJe" in str(e)
+    assert pagina.url == "about:blank"
+
+
 def test_chave_do_texto():
     assert robo.chave_do_texto(["Abra o aplicativo", "MFRG GZDF MZTW Q2LK GAYT EMZU GQ2T MNZY"]) == "MFRGGZDFMZTWQ2LKGAYTEMZUGQ2TMNZY"
     assert robo.chave_do_texto(["ABCD EFGH", "texto qualquer"]) is None
