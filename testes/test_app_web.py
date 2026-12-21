@@ -182,10 +182,11 @@ def test_link_do_autenticador():
     assert web.post("/api/autenticador/link", json={"link": "https://sso.cloud.pje.jus.br/x"}).status_code == 400  # não espera
     with mock.patch.dict(app_web.estado, {"autenticador": {"etapa": "link"}}):
         for ruim in ("http://sso.cloud.pje.jus.br/x", "https://pje.jus.br.golpe.com/x", "javascript:alert(1)", "",
-                     # o Python lê estes como endereço da Justiça; o Chrome abre o golpe.com
+                     # o urlparse lê estes dois como endereço da Justiça; o Chrome abre o golpe.com
                      "https://golpe.com\\@sso.cloud.pje.jus.br/x", "https://golpe.com\\.jus.br/x",
+                     # não são o link puro do e-mail: usuário no endereço, tab e letra que vale como "s" sem ser
                      "https://golpe.com@sso.cloud.pje.jus.br/x", "https://sso.cloud.pje.jus.br\t.golpe.com/x",
-                     "https://sso.cloud.pje.ju\u017f.br/x"):  # "ſ" vale como "s" sem ser
+                     "https://sso.cloud.pje.ju\u017f.br/x"):
             assert web.post("/api/autenticador/link", json={"link": ruim}).status_code == 400, ruim
         assert web.post("/api/autenticador/link", json={"link": " https://sso.cloud.pje.jus.br/a?key=1 "}).status_code == 200
         assert app_web.links.get_nowait() == "https://sso.cloud.pje.jus.br/a?key=1"

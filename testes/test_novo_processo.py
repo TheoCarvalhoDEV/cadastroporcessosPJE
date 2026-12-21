@@ -1128,6 +1128,55 @@ def test_login_nao_conclui_dispositivo_novo_sozinho():
     assert "#saveTOTPBtn" not in pagina.clicados
 
 
+class PaginaParaFoto:
+    """Página do Chrome para guardar_tela(): passa pelos endereços de `urls`, um a cada foto ou leitura do HTML."""
+    def __init__(self, *urls):
+        self.urls = list(urls)
+
+    @property
+    def url(self):
+        return self.urls[0]
+
+    def screenshot(self, path=None):
+        self.urls = self.urls[1:] or self.urls
+        if path:
+            with open(path, "wb") as f:
+                f.write(b"PNG")
+        return b"PNG"
+
+    def content(self):
+        return "<html>dados de quem estiver nesta página</html>"
+
+
+def fotografar(*urls):
+    """guardar_tela() numa pasta vazia. Devolve (o que a função devolveu, arquivos gravados em erros/)."""
+    tmp = tempfile.mkdtemp()
+    with mock.patch.multiple(robo, DADOS=tmp, navegador_atual=PaginaParaFoto(*urls)):
+        foto = robo.guardar_tela("Fulana", 3)
+    erros = os.path.join(tmp, "erros")
+    return foto, sorted(os.listdir(erros)) if os.path.isdir(erros) else []
+
+
+RASCUNHO_NO_PJE = "https://pje.tjmt.jus.br/pje/Processo/update.seam?idProcesso=1"
+OUTRO_ROBO = "http://127.0.0.1:8802/api/autenticador/qr"
+
+
+def test_foto_da_parada_guarda_a_pagina_do_pje():
+    foto, gravados = fotografar(RASCUNHO_NO_PJE)
+    assert foto.endswith(".png") and [os.path.splitext(g)[1] for g in gravados] == [".html", ".png"]
+
+
+def test_foto_da_parada_nao_guarda_pagina_de_fora_da_justica():
+    """O Chrome foi levado para outro lugar (ex.: o robô de outro escritório): nada vai para erros/, que o usuário baixa."""
+    assert fotografar(OUTRO_ROBO) == ("", [])
+    assert fotografar("https://golpe.com/p") == ("", [])
+    assert fotografar("about:blank") == ("", [])
+
+
+def test_foto_da_parada_nao_guarda_se_a_pagina_trocou_durante_a_foto():
+    assert fotografar(RASCUNHO_NO_PJE, OUTRO_ROBO) == ("", [])
+
+
 def test_historico_do_relatorio():
     """O que vai para a tela Relatório: o engasgo que o robô resolveu sozinho e a pausa com a resposta."""
     open(robo.ARQUIVO_HISTORICO, "w").close()
