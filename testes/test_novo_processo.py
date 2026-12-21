@@ -1357,6 +1357,39 @@ def test_navegador_reaproveita_o_chrome_quando_o_login_parou():
     assert len(abertos) == 1
 
 
+class AbaProtocolarInicial:
+    """Aba Protocolar inicial: o contador da lista de documentos só aparece na olhada nº `aparece_na` (nunca, se 0)."""
+    def __init__(self, texto, aparece_na):
+        self.texto, self.aparece_na, self.olhadas = texto, aparece_na, 0
+
+    def query_selector_all(self, seletor):
+        if "resultados encontrados" not in seletor:
+            return [mock.Mock()]  # o resto da aba ('Detalhes do processo') já está na tela
+        self.olhadas += 1
+        return [mock.Mock(inner_text=lambda: self.texto)] if 0 < self.aparece_na <= self.olhadas else []
+
+    def query_selector(self, seletor):
+        return next(iter(self.query_selector_all(seletor)), None)
+
+
+def test_contador_de_documentos_que_demora_a_aparecer_nao_conta_como_zero():
+    """Contar 0 com o contador ainda por desenhar faria a etapa reenviar a inicial e todos os anexos."""
+    with mock.patch.multiple(robo, clicar=lambda d, s: None, saida=lambda linha: None):
+        assert robo.documentos_no_rascunho(AbaProtocolarInicial("16 resultados encontrados", aparece_na=2)) == 16
+        # rascunho sem documento: o PJe mostra o contador com 0 (página real guardada numa pausa)
+        assert robo.documentos_no_rascunho(AbaProtocolarInicial("0 resultados encontrados", aparece_na=1)) == 0
+
+
+def test_contador_de_documentos_que_nao_aparece_e_falha_e_nao_zero():
+    na_hora = lambda condicao, *a, **k: condicao() or (_ for _ in ()).throw(robo.TempoEsgotado("não apareceu"))
+    with mock.patch.multiple(robo, clicar=lambda d, s: None, esperar_ate=na_hora, saida=lambda linha: None):
+        try:
+            contou = robo.documentos_no_rascunho(AbaProtocolarInicial("", aparece_na=0))
+            assert False, f"devia falhar, e contou {contou}"
+        except robo.TempoEsgotado:
+            pass
+
+
 def test_documentos_parciais_continua_de_onde_parou():
     anexos = [f"DOC {n:02d}].pdf" for n in range(1, 16)]
     enviados = []
