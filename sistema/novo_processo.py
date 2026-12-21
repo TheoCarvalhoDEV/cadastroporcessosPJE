@@ -2345,6 +2345,12 @@ def cadastrar(cliente):
     pasta_nome = os.path.basename(cliente["pasta"])
     id_rascunho = continuar_rascunho(cliente["pasta"])
     continuando = bool(id_rascunho)  # rascunho de antes: toda etapa confere o que já existe (documentos não sobem 2x)
+    de_outro = id_do_rascunho(navegador_atual)  # numa fila a página ainda é a do cliente anterior: não é deste
+
+    def rascunho_criado():
+        """O número do rascunho que a etapa 1 criou (None enquanto a página não mudar de rascunho)."""
+        achado = id_do_rascunho(navegador_atual)
+        return achado if achado != de_outro else None
     recarregar = False
     etapas = etapas_do_cadastro()
     for n, (nome, etapa) in enumerate(etapas, 1):
@@ -2366,7 +2372,7 @@ def cadastrar(cliente):
             except Problema as e:
                 problema, confirmar = str(e), getattr(e, "cpf", "")
             except Exception as e:  # técnico: tempo esgotado, elemento sumiu, PJe fora, Chrome fechado...
-                id_rascunho = id_rascunho or id_do_rascunho(navegador_atual)
+                id_rascunho = id_rascunho or rascunho_criado()
                 recarregar = True
                 if n == 1 and id_rascunho:  # caiu depois de criar o rascunho: a etapa 1 já está feita
                     break
@@ -2390,7 +2396,7 @@ def cadastrar(cliente):
                 NOMES_CONFIRMADOS.add(confirmar)
             falhas = 0  # "repetir"
         if n == 1:
-            id_rascunho = id_rascunho or id_do_rascunho(navegador_atual)
+            id_rascunho = id_rascunho or rascunho_criado()
             if not id_rascunho:
                 sys.exit("Não achei o número do rascunho (idProcesso) na página depois dos Dados iniciais.")
             log(f"Rascunho criado: {URL_RASCUNHO.format(id_rascunho)}")

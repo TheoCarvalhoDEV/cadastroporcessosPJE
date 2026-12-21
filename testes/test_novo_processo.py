@@ -1131,6 +1131,34 @@ def test_etapa1_cai_depois_de_criar_o_rascunho_nao_cria_outro():
     assert recuperou == ["123"]                    # a etapa 2 começou reabrindo o rascunho
 
 
+def depois_de_outro_cliente(etapas, respostas=()):
+    """cadastrar() numa fila: o Chrome ainda está na página do rascunho 111, do cliente anterior.
+    Devolve (pendências ou SystemExit, rascunho guardado na pasta deste cliente)."""
+    pasta, chrome, respostas = tempfile.mkdtemp(), ChromeFalso(), list(respostas)
+    chrome.url = "https://pje.tjmt.jus.br/pje/Processo/update.seam?idProcesso=111"
+    with mock.patch.multiple(robo, ETAPAS=etapas, navegador=lambda: chrome, navegador_atual=chrome,
+                             recuperar=lambda id_: None, guardar_tela=lambda *a: "",
+                             pedir_ajuda=lambda *a, **k: respostas.pop(0), saida=lambda linha: None):
+        try:
+            resultado = robo.cadastrar(dict(CLIENTE, pasta=pasta))
+        except SystemExit as e:
+            resultado = e
+    return resultado, robo.rascunho_salvo(pasta)
+
+
+def test_etapa1_que_falha_nao_adota_o_rascunho_do_cliente_anterior():
+    """O PJe não abriu o Novo processo e a página continua sendo a do cliente anterior: o robô refaz a etapa 1."""
+    chamadas = []
+    _, guardado = depois_de_outro_cliente(seis(e1=etapa(TimeoutException("PJe não abriu"), cria_rascunho, chamadas=chamadas)))
+    assert chamadas == [False, True] and guardado == "123"
+
+
+def test_continuar_na_etapa1_sem_rascunho_novo_nao_adota_o_do_cliente_anterior():
+    """'Continuar' na pausa da etapa 1 sem ter clicado em Incluir: para com erro, não segue no rascunho de outro."""
+    resultado, guardado = depois_de_outro_cliente(seis(e1=etapa(robo.Problema("a matéria não existe"))), respostas=["continuar"])
+    assert isinstance(resultado, SystemExit) and "número do rascunho" in str(resultado) and guardado is None
+
+
 def test_continua_o_rascunho_que_ja_existe():
     """Cadastro que parou (Pular, programa fechado): o próximo continua do rascunho salvo na pasta, sem criar outro,
     e toda etapa confere o que já existe (os documentos não sobem de novo)."""
