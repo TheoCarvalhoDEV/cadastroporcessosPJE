@@ -6,6 +6,7 @@
 Uso: python novo_processo.py ["pasta da cliente"]
 Sem argumento, usa a pasta mais recente (com .docx) ao lado de "PROTOCOLAMENTO -10.04".
 """
+import copy
 import os
 import re
 import sys
@@ -19,6 +20,7 @@ from urllib.parse import urljoin
 import urllib.request
 import unicodedata
 import docx
+import tribunais
 import pyotp
 import PyPDF2
 from playwright.sync_api import sync_playwright, Error as ErroDoNavegador, TimeoutError as TempoEsgotado
@@ -37,8 +39,10 @@ SEGREDO = f"projects/{PROJETO}/secrets/pje-login-{os.environ.get('ROBO_ESCRITORI
 # leitura da petição pela IA (Gemini no Vertex AI, endereço global: o Gemini não responde em São Paulo); só no servidor
 MODELO_IA = "gemini-3.8-flash"
 ARQUIVO_LEITURA_IA = "leitura_ia.json"  # na pasta do cliente: a leitura da IA, valendo enquanto o PDF não mudar
+TRIBUNAL = tribunais.TRIBUNAIS["TJMT"]  # o tribunal em uso; troca com usar_tribunal()
 URL_LOGIN = "https://pje.tjmt.jus.br/pje/login.seam"
-ORIGENS_PJEOFFICE = ("https://pje.tjmt.jus.br", "https://sso.cloud.pje.jus.br")  # páginas do PJe que chamam o PJeOffice
+# páginas do PJe (de todos os tribunais) que chamam o PJeOffice
+ORIGENS_PJEOFFICE = tuple(dict.fromkeys(o for t in tribunais.TRIBUNAIS.values() for o in t["origens"]))
 # Mesmo link do menu "Processo > Novo processo"
 URL_NOVO_PROCESSO = "https://pje.tjmt.jus.br/pje/Processo/cadastrar.seam?newInstance=true"
 # Reabre um rascunho que existe (se foi excluído, o PJe responde "Erro inesperado")
@@ -61,6 +65,10 @@ DICIONARIO = [
      "materia": "DIREITO PROCESSUAL CIVIL E DO TRABALHO"},
 ]
 PADRAO = {}  # {campo: valor} usado quando a inicial e o dicionário não dizem (ex.: {"matéria": "DIREITO CIVIL"})
+PADRAO_SEMPRE = set()  # campos do PADRAO marcados em Ajustes para valer mesmo que a inicial (ou o dicionário) diga outro
+ORGAOS_PUBLICOS = {}  # nome na inicial -> nome que o robô digita na busca (TRF1: INSS, União...); ver orgao_publico()
+# regras de fábrica do TJMT: usar_tribunal("TJMT") volta a elas antes de reler o escritorio.json
+_REGRAS_DE_FABRICA = copy.deepcopy((DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE))
 # campos deduzidos (palpite, não leitura): se o .docx disser outra coisa, vale o .docx sem parar
 REGRAS = ("jurisdição", "classe judicial", "assunto principal", "matéria", "competência", "tipo ativo", "tipo passivo")
 ARQUIVO_MAPA = os.path.join(SISTEMA, "mapa_pje.json")
@@ -84,6 +92,7 @@ ARQUIVO_CORRECOES = "correcoes.json"  # correções feitas na interface, dentro 
 # Pausa (segundos) depois de cada ação, para acompanhar na tela etapa por etapa.
 # O elemento que o robô vai mexer fica contornado de vermelho. 0 = velocidade normal.
 PAUSA_SEGUNDOS = 3
+LOGIN_CERTIFICADO = False  # Ajustes: entrar no PJe com o certificado (PJeOffice deste PC) em vez de CPF, senha e código. Só no modo local
 ASSINAR = False  # Ajustes: assinar os documentos no fim. Só no modo local: o PJeOffice e o certificado A1 estão neste PC
 
 TENTATIVAS_AUTOMATICAS = 2  # por etapa, antes de pausar e pedir ajuda
@@ -105,24 +114,36 @@ ARQUIVO_HISTORICO = os.path.join(DADOS, "historico.jsonl")  # um acontecimento p
 def carregar_escritorio():
     """Personalização do escritório (escritorio.json, gravado pela interface web) por cima dos padrões acima.
     Sem o arquivo, valem os padrões. Devolve o que foi lido ({} sem arquivo)."""
-    global DICIONARIO, PADRAO, CNPJ_CONHECIDO, CNPJ_SEMPRE, ASSINAR, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
-    if not os.path.exists(ARQUIVO_ESCRITORIO):
+    global DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE, ORGAOS_PUBLICOS, ASSINAR, LOGIN_CERTIFICADO, RACA_PADRAO, PAUSA_SEGUNDOS, PREFIXO_ANEXO, TIPOS_ANEXO, ROTULOS_DOCX
+    tjmt = TRIBUNAL["sigla"] == "TJMT"
+    if not os.path.exists(ARQUIVO_ESCRITORIO) and tjmt:
+        ORGAOS_PUBLICOS = dict(TRIBUNAL["orgaos_padrao"])
         return {}
-    with open(ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
-        e = json.load(f)
-    if "dicionario" in e:
-        DICIONARIO = [t for t in e["dicionario"] if t.get("frases")]
-    elif "acoes" in e:  # configuração de antes de 04/11/2026 (tipos de ação): as frases continuam dando assunto e matéria
+    e = {}
+    if os.path.exists(ARQUIVO_ESCRITORIO):
+        with open(ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
+            e = json.load(f)
+    # regras por tribunal: o TJMT lê da raiz (como sempre foi); os outros, de "tribunais"."<sigla>", e o que falta lá fica vazio
+    regras = e if tjmt else e.get("tribunais", {}).get(TRIBUNAL["sigla"], {})
+    if not tjmt:
+        DICIONARIO, PADRAO, CNPJ_CONHECIDO = [], {}, {}
+    if "dicionario" in regras:
+        DICIONARIO = [t for t in regras["dicionario"] if t.get("frases")]
+    elif "acoes" in regras:  # configuração de antes de 04/11/2026 (tipos de ação): as frases continuam dando assunto e matéria
         DICIONARIO = [{"frases": a["frases"], "assunto": a.get("assunto", ""), "materia": a.get("materia", "")}
-                      for a in e["acoes"] if a.get("frases")]
-    PADRAO = {k: v for k, v in e.get("padrao", PADRAO).items() if v}
-    CNPJ_CONHECIDO = {k.upper().strip(): re.sub(r"\D", "", v) for k, v in e.get("partes_conhecidas", CNPJ_CONHECIDO).items()}
-    CNPJ_SEMPRE = {k.upper().strip() for k in e.get("cnpj_sempre", [])} & set(CNPJ_CONHECIDO)
+                      for a in regras["acoes"] if a.get("frases")]
+    PADRAO = {k: v for k, v in regras.get("padrao", PADRAO).items() if v}
+    PADRAO_SEMPRE = set(regras.get("padrao_sempre", [])) & set(PADRAO)
+    CNPJ_CONHECIDO = {k.upper().strip(): re.sub(r"\D", "", v) for k, v in regras.get("partes_conhecidas", CNPJ_CONHECIDO).items()}
+    CNPJ_SEMPRE = {k.upper().strip() for k in regras.get("cnpj_sempre", [])} & set(CNPJ_CONHECIDO)
+    # o TJMT não tem órgãos públicos: a chave na raiz (arquivo editado à mão) não vale
+    ORGAOS_PUBLICOS = dict(TRIBUNAL["orgaos_padrao"] if tjmt else regras.get("orgaos_publicos", TRIBUNAL["orgaos_padrao"]))
     RACA_PADRAO = e.get("raca_padrao") or RACA_PADRAO
     PAUSA_SEGUNDOS = e.get("pausa_segundos", PAUSA_SEGUNDOS)
     ASSINAR = bool(e.get("assinar_no_fim")) and not SERVIDOR
+    LOGIN_CERTIFICADO = bool(e.get("login_certificado")) and not SERVIDOR
     PREFIXO_ANEXO = e.get("prefixo_anexo", PREFIXO_ANEXO)
-    TIPOS_ANEXO = (e.get("anexo_primeiro") or TIPOS_ANEXO[0], e.get("anexo_demais") or TIPOS_ANEXO[1])
+    TIPOS_ANEXO = (regras.get("anexo_primeiro") or TIPOS_ANEXO[0], regras.get("anexo_demais") or TIPOS_ANEXO[1])
     ROTULOS_DOCX = {k.lower().strip(): v for k, v in e.get("rotulos_docx", ROTULOS_DOCX).items() if k.strip()}
     return e
 
@@ -347,8 +368,9 @@ def estado_ia(pasta):
 
 
 def dados_da_ia(caminho_pdf):
-    """A leitura da IA nos nomes de campo do robô, só com o que passou nas conferências."""
-    registro = leitura_ia(caminho_pdf)
+    """A leitura da IA nos nomes de campo do robô, só com o que passou nas conferências. Fora do TJMT, nada: a IA
+    não lê as pastas do TRF1 (uma leitura que veio junto com a pasta não vale)."""
+    registro = leitura_ia(caminho_pdf) if TRIBUNAL["sigla"] == "TJMT" else None
     if not registro or registro.get("erro"):
         return {}
     ia = registro.get("dados") or {}
@@ -394,6 +416,23 @@ def mapa_pje():
         return {}
 
 
+def usar_tribunal(sigla):
+    """Passa o robô para outro tribunal (endereços e mapa) e recarrega as regras do escritório. Devolve o que
+    carregar_escritorio() devolver. Sigla desconhecida: ValueError."""
+    global TRIBUNAL, URL_LOGIN, URL_NOVO_PROCESSO, URL_RASCUNHO, ARQUIVO_MAPA
+    global DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE, TIPOS_ANEXO
+    if sigla not in tribunais.TRIBUNAIS:
+        raise ValueError(f"Tribunal desconhecido: {sigla}")
+    TRIBUNAL = tribunais.TRIBUNAIS[sigla]
+    # sem escritorio.json, carregar_escritorio() mantém o que está nas globais: parte sempre das de fábrica
+    DICIONARIO, PADRAO, PADRAO_SEMPRE, CNPJ_CONHECIDO, CNPJ_SEMPRE = copy.deepcopy(_REGRAS_DE_FABRICA)
+    TIPOS_ANEXO = TRIBUNAL["tipos_anexo"]  # os nomes dos tipos mudam de um PJe para outro
+    URL_LOGIN, URL_NOVO_PROCESSO, URL_RASCUNHO = TRIBUNAL["url_login"], TRIBUNAL["url_novo"], TRIBUNAL["url_rascunho"]
+    ARQUIVO_MAPA = os.path.join(SISTEMA, TRIBUNAL["mapa"])
+    mapa_pje.cache_clear()
+    return carregar_escritorio()
+
+
 # palavras que não ajudam a escolher: artigos e o vocabulário de qualquer endereçamento
 SEM_PESO = {"DE", "DA", "DO", "DAS", "DOS", "E", "A", "O", "AS", "OS", "EM", "NO", "NA", "AO", "OU", "POR", "PARA",
             "COM", "CONTRA", "LEI", "ART", "VARA", "VARAS", "JUIZ", "JUIZA", "JUIZO", "DIREITO", "COMARCA", "ESTADO",
@@ -423,10 +462,17 @@ def escolher_jurisdicao(enderecamento, jurisdicoes):
     """'...JUIZADO ESPECIAL ... DA COMARCA DE CÁCERES' -> 'CÁCERES JUIZADOS'. Acha a comarca (o nome da jurisdição
     sem JUIZADOS/CÍVEL/...) no endereçamento e, na família dela, a que combina: juizado, criminal, saúde ou cível."""
     junto = comparavel("texto", enderecamento).replace(" ", "")  # o PDF quebra palavras ("C UIABÁ")
-    busca = junto.split("COMARCADE", 1)[1][:40] if "COMARCADE" in junto else junto
+    busca = junto  # o TRF1 diz "SUBSEÇÃO JUDICIÁRIA [FEDERAL] DE X"; TJMT: "COMARCA DE X" (tem prioridade)
+    for marca in ("COMARCADE", "SUBSECAOJUDICIARIAFEDERALDE", "SUBSECAOJUDICIARIADE"):
+        if marca in junto:
+            busca = junto.split(marca, 1)[1][:40]
+            break
     familias = {}
     for j in jurisdicoes:
         p = j.split()
+        if m := re.fullmatch(r"Subseção Judiciária de (.+?)(?:-[A-Z]{2})?", j):  # TRF1: "Subseção Judiciária de Cáceres-MT"
+            familias.setdefault(m[1], []).append(j)  # "Seção Judiciária de Mato Grosso" fica inteira: "MATO GROSSO" não rouba o par
+            continue
         familias.setdefault(" ".join(p[:-1]) if len(p) > 1 and p[-1] in SUFIXOS_JURISDICAO else j, []).append(j)
     achadas = [b for b in familias if comparavel("texto", b).replace(" ", "") in busca]
     if not achadas:
@@ -446,6 +492,35 @@ def primeiro_documento(trecho, digitos):
         if len(d) == digitos and (cpf_valido(d) if digitos == 11 else cnpj_valido(d)):
             return formatar_documento(d)
     return None
+
+
+def reus_da_inicial(trecho):
+    """Os réus do trecho que começa no nome do 1º (depois de "em desfavor de"): [(nome, documento ou None, endereço
+    ou None)]. O trecho acaba em "o que faz pelos motivos" (ou "pelos motivos de fato", ou 3000 caracteres); os réus
+    se separam por ", e" + nome em maiúsculas; o nome vai até a primeira vírgula; documento e endereço são os do
+    próprio pedaço."""
+    fim = re.search(r"o que faz pelos motivos|pelos motivos de fato", trecho, re.I)
+    trecho = trecho[:fim.start() if fim and fim.start() < 3000 else 3000]
+    reus = []
+    for pedaco in re.split(r",\s+e\s+(?=[A-ZÀ-Ú]{2})", trecho):
+        documento = (achar_documento(r"\[CNPJ\s*\]", pedaco) or achar_documento(r"\[CPF\s*\]", pedaco)
+                     or primeiro_documento(pedaco, 14) or primeiro_documento(pedaco, 11))
+        reus.append((pedaco.split(",", 1)[0].strip(), documento,
+                     endereco_no(pedaco, r"(?:com endere[çc]o|com sede|sediad[ao]|residente e domiciliad[oa]) n[ao]")))
+    return reus
+
+
+def endereco_no(texto, inicio=r"residente e domiciliad[oa] n[ao]"):
+    """'... residente e domiciliado na Rua X [Quadra 15] , nº 6 05, Bairro Y , Cáceres/Mato Grosso, Código ... [CEP]:
+    782 05-515,' -> 'Rua X [Quadra 15], nº 6 05, Bairro Y, Cáceres/Mato Grosso, CEP 78205-515'. None sem CEP inteiro."""
+    m = re.search(inicio + r"\s+(.+?)\s*,\s*C\s?ó\s?d\s?i\s?g\s?o.{0,40}?\[CEP\]\s*:?\s*([\d\s.-]+\d)", texto)
+    cep = re.sub(r"\D", "", m[2]) if m else ""
+    return re.sub(r"\s+([,.\]/])|(\[)\s+", r"\1\2", m[1]) + f", CEP {cep[:5]}-{cep[5:]}" if len(cep) == 8 else None
+
+
+def achar_documento(marca, onde):
+    m = re.search(marca + r"\s*sob o n\S*\s*(\d[\d./\s-]{10,20}\d)", onde, re.I)
+    return re.sub(r"\s", "", m[1]) if m else None
 
 
 def identificar(texto, nome_arquivo):
@@ -495,6 +570,9 @@ def identificar(texto, nome_arquivo):
 
     # jurisdição -> competência -> classe, entre as opções do PJe; o que não der para identificar, o padrão do escritório
     def ou_padrao(campo, valor, motivo):
+        if campo in PADRAO_SEMPRE and PADRAO.get(campo):  # Ajustes: o padrão vale mesmo que a inicial diga outro
+            motivos[campo] = "padrão do escritório, marcado para usar sempre"
+            return PADRAO[campo]
         if valor:
             motivos[campo] = motivo
             return valor
@@ -506,11 +584,14 @@ def identificar(texto, nome_arquivo):
     pistas = radicais(enderecamento) | radicais(acao) | ({"FAZEND", "PUBLIC"} if reu_publico else set())
     jurisdicao = ou_padrao("jurisdição", escolher_jurisdicao(enderecamento, {j for m in mapa.values() for j in m["jurisdicoes"]}),
                            f'endereçamento: "...{" ".join(enderecamento.split()[-12:])}"')
-    competencias = sorted({c for m in mapa.values() for c in m["jurisdicoes"].get(jurisdicao, [])})
+    def competencias_de(m):  # TRF1 não tem Competência: a jurisdição vem com [] e as classes ficam em ""
+        achadas = m["jurisdicoes"].get(jurisdicao)
+        return [] if achadas is None else achadas or [""]
+    competencias = sorted({c for m in mapa.values() for c in competencias_de(m)} - {""})
     competencia = ou_padrao("competência", mais_parecida(competencias, pistas),
                             "a que mais combina com o endereçamento" + (" e o réu público" if reu_publico else ""))
-    classes = sorted({k for m in mapa.values() if competencia in m["jurisdicoes"].get(jurisdicao, [])
-                      for k in m["classes"].get(competencia, [])})
+    chave = competencia or ""
+    classes = sorted({k for m in mapa.values() if chave in competencias_de(m) for k in m["classes"].get(chave, [])})
     classe = ou_padrao("classe judicial", mais_parecida(classes, pistas),
                        f'a que mais combina com a ação: "{" ".join(acao.split()[-12:])}"' if acao.strip()
                        else "a que mais combina com o endereçamento")
@@ -518,14 +599,13 @@ def identificar(texto, nome_arquivo):
     # competência e classe, a única ou a que mais combina com a competência (Família e Sucessões -> DIREITO CIVIL > FAMÍLIA)
     texto_parecido = " " + parecido(texto) + " "
     termo = next((t for t in DICIONARIO if all(f" {parecido(f)} " in texto_parecido for f in t["frases"])), {})
-    possiveis = [m for m, v in mapa.items() if competencia in v["jurisdicoes"].get(jurisdicao, [])
-                 and classe in v["classes"].get(competencia, [])]
+    possiveis = [m for m, v in mapa.items() if chave in competencias_de(v) and classe in v["classes"].get(chave, [])]
     palpite = possiveis[0] if len(possiveis) == 1 else mais_parecida(possiveis, pistas | radicais(competencia or ""))
-    if termo:
-        motivos["assunto principal"] = motivos["matéria"] = f'dicionário: "{"; ".join(termo["frases"])}"'
-    materia = termo.get("materia") or ou_padrao("matéria", palpite, "a única do PJe com essa jurisdição, competência e classe"
-                                                if len(possiveis) == 1 else "palpite pela competência: confira")
-    assunto = termo.get("assunto") or ou_padrao("assunto principal", None, "")
+    dicio = f'dicionário: "{"; ".join(termo["frases"])}"' if termo else ""
+    materia = ou_padrao("matéria", termo.get("materia") or palpite, dicio if termo.get("materia") else
+                        "a única do PJe com essa jurisdição, competência e classe" if len(possiveis) == 1
+                        else "palpite pela competência: confira")
+    assunto = ou_padrao("assunto principal", termo.get("assunto"), dicio)
 
     # tipo da parte: pela palavra que a inicial usa; senão pela classe (juizado: requerente; cumprimento: exequente)
     papeis = (("exequente", "EXEQUENTE", "EXECUTADO"), ("requerente", "REQUERENTE", "REQUERIDO"))
@@ -534,12 +614,8 @@ def identificar(texto, nome_arquivo):
         ativo, passivo = (("EXEQUENTE", "EXECUTADO") if re.search(r"CUMPRIMENTO|EXECUÇÃO", classe) else
                           ("REQUERENTE", "REQUERIDO") if "JUIZADO" in classe else (None, None))
     pede_tutela = re.search(r"tutela de urgência|tutela antecipada|antecipação de tutela|medida liminar|pedido liminar", minusculo)
-    # "residente e domiciliado na Rua X [Quadra 15] , nº 6 05, Bairro Y , Cáceres/Mato Grosso, Código ... [CEP]: 782 05-515,"
-    morada = re.search(r"residente e domiciliad[oa] n[ao]\s+(.+?)\s*,\s*C\s?ó\s?d\s?i\s?g\s?o.{0,40}?\[CEP\]\s*:?\s*([\d\s.-]+\d)", texto)
-    cep = re.sub(r"\D", "", morada[2]) if morada else ""
     dados = {
-        "endereço": (re.sub(r"\s+([,.\]/])|(\[)\s+", r"\1\2", morada[1]) + f", CEP {cep[:5]}-{cep[5:]}"
-                     if len(cep) == 8 else None),
+        "endereço": endereco_no(texto),
         "nome completo": nome,
         "jurisdição": jurisdicao,
         "classe judicial": classe,
@@ -558,6 +634,24 @@ def identificar(texto, nome_arquivo):
         "pedido de liminar ou antecipação de tutela": "SIM" if pede_tutela else "NÃO",
         "segredo de justiça": "SIM" if "segredo de justiça" in minusculo or "sigilo" in minusculo else "NÃO",
     }
+    if TRIBUNAL["varios_reus"]:  # TRF1: vários réus, AUTOR/REU e Juízo 100% digital
+        for n, (nome_reu, doc, endereco_reu) in enumerate(reus_da_inicial(depois[reu.start(1):]) if reu else [], 1):
+            sufixo = "" if n == 1 else f" {n}"
+            # ponytail: o endereço do réu não aparece na ficha (não dá para corrigir lá); só o vínculo no TRF1 usa
+            dados[f"endereço passivo{sufixo}"] = endereco_reu
+            busca, sempre_reu = orgao_publico(nome_reu), nome_reu.upper() in CNPJ_SEMPRE
+            doc = None if sempre_reu else doc  # como no TJMT: "Sempre" vence o CNPJ da peça (preparar e parte usam o cadastrado)
+            dados[f"entidade{sufixo}"], dados[f"cnpj{sufixo}"] = nome_reu, doc and formatar_documento(doc)  # órgão público também: o CNPJ escolhe a unidade
+            if n > 1:
+                dados[f"pessoa passivo{sufixo}"] = identificar_pessoa(nome_reu, doc)
+            motivos.pop(f"cnpj{sufixo}", None)  # o do réu 1 (acima) valia para o CNPJ da peça, trocado aqui
+            if not doc and nome_reu.upper() in CNPJ_CONHECIDO:
+                motivos[f"cnpj{sufixo}"] = (f"réu conhecido{', marcado para usar sempre' if sempre_reu else ''}: o robô usa o "
+                                            f"CNPJ cadastrado no PJe ({formatar_documento(CNPJ_CONHECIDO[nome_reu.upper()])})")
+            elif busca:
+                motivos[f"cnpj{sufixo}"] = f"órgão público do TRF1: o robô pesquisa pelo nome '{busca}' e escolhe a linha do CNPJ"
+        dados["tipo ativo"], dados["tipo passivo"], dados["juízo 100% digital"] = "AUTOR", "REU", "SIM"
+        motivos["tipo ativo"] = motivos["tipo passivo"] = "no TRF1 é sempre AUTOR e REU"
     return dados, motivos
 
 
@@ -604,15 +698,43 @@ def mesma_pessoa(nome_a, nome_b):
     return all(p in resto for p in curto)  # cada nome do curto aparece no longo, na mesma ordem
 
 
+def orgao_publico(nome):
+    """Nome de busca do órgão público da lista do tribunal (ORGAOS_PUBLICOS) a que o nome da inicial se refere, ou None."""
+    p = parecido(nome)
+    for chave, busca in ORGAOS_PUBLICOS.items():
+        if not parecido(chave) or not parecido(busca):  # linha vazia na lista: "" está em todo nome
+            continue
+        if f" {parecido(chave)} " in f" {p} " or parecido(busca) in p:
+            return busca
+    return None
+
+
 def identificar_pessoa(nome, documento):
     """Tipo de pessoa pelo nome e pelo CPF/CNPJ. '' quando não dá para saber (fica pendente para escolher na tela)."""
     nome_simples = comparavel("nome", nome or "")
     digitos = re.sub(r"\D", "", documento or "")
     if "MINISTERIO PUBLICO" in nome_simples:
         return "MINISTÉRIO PÚBLICO"
-    if (nome or "").upper() in CNPJ_CONHECIDO or re.match(r"(ESTADO|MUNICIPIO|UNIAO|FAZENDA PUBLICA)\b", nome_simples):
+    if (nome or "").upper() in CNPJ_CONHECIDO or orgao_publico(nome or "") or re.match(r"(ESTADO|MUNICIPIO|UNIAO|FAZENDA PUBLICA)\b", nome_simples):
         return "ÓRGÃO PÚBLICO"
     return {11: "FÍSICA", 14: "JURÍDICA"}.get(len(digitos), "")
+
+
+def chaves_do_reu(n):
+    """Campos do réu n (1, 2, ...): (tipo de pessoa, nome, CNPJ). O réu 1 usa os campos de sempre."""
+    sufixo = "" if n == 1 else f" {n}"
+    return f"pessoa passivo{sufixo}", f"entidade{sufixo}", f"cnpj{sufixo}"
+
+
+def numeros_dos_reus(dados):
+    """[1] mais os réus 2, 3... que têm nome preenchido, em ordem."""
+    return [1] + sorted(int(m[1]) for c, v in dados.items() if v and (m := re.fullmatch(r"entidade (\d+)", c)) and int(m[1]) >= 2)
+
+
+def pessoas_do_processo(dados):
+    """[(tipo de pessoa, nome, documento)] do autor e de cada réu. Só o TRF1 tem mais de um réu."""
+    reus = numeros_dos_reus(dados) if TRIBUNAL["varios_reus"] else [1]
+    return [POLOS["A"][2:]] + [chaves_do_reu(n) for n in reus]
 
 
 def completar_com_inicial(dados, inicial, fixos=()):
@@ -627,7 +749,11 @@ def completar_com_inicial(dados, inicial, fixos=()):
             dados[campo] = da_inicial
         elif campo not in REGRAS and comparavel(campo, no_docx) != comparavel(campo, da_inicial):
             sys.exit(f"'{campo}' diverge: o .docx diz '{no_docx}' e a inicial diz '{da_inicial}'. Corrija antes de rodar.")
-    for _, _, c_pessoa, c_nome, c_doc in POLOS.values():  # tipo de pessoa: se ninguém disse, deduz
+    if TRIBUNAL["varios_reus"]:  # TRF1: AUTOR e REU, a não ser que a ficha corrija
+        for campo, valor in (("tipo ativo", "AUTOR"), ("tipo passivo", "REU")):
+            if campo not in fixos:
+                dados[campo] = valor
+    for c_pessoa, c_nome, c_doc in pessoas_do_processo(dados):  # tipo de pessoa: se ninguém disse, deduz
         if not dados.get(c_pessoa):
             dados[c_pessoa] = identificar_pessoa(dados.get(c_nome), dados.get(c_doc))
 
@@ -711,11 +837,13 @@ def formatar_valor(valor):
 def erro_no_valor(campo, valor):
     """Confere o formato dos campos que o robô digita em campo com máscara. '' se estiver certo."""
     digitos = re.sub(r"\D", "", valor)
-    if campo in ("cpf", "cnpj") and valor.strip():
+    if (campo == "cpf" or re.fullmatch(r"cnpj( \d+)?", campo)) and valor.strip():
         if len(digitos) not in (11, 14):
             return "precisa ter 11 dígitos (CPF) ou 14 (CNPJ)"
         if not (cpf_valido(digitos) if len(digitos) == 11 else cnpj_valido(digitos)):
             return f"{'CPF' if len(digitos) == 11 else 'CNPJ'} inválido (confira os números)"
+    if campo == "juízo 100% digital" and valor not in ("SIM", "NÃO"):
+        return "escolha SIM ou NÃO"
     if campo.startswith("pessoa ") and valor not in PESSOAS:
         return f"escolha um destes: {', '.join(PESSOAS)}"
     if campo == "valor da causa" and not (re.fullmatch(r"\d[\d.]*,\d{2}", valor.strip()) and digitos.strip("0")):
@@ -752,7 +880,9 @@ def valores_para_corrigir(pasta):
     caminho_docx, inicial, _ = arquivos_da_pasta(pasta)
     do_docx, da_inicial, correcoes = ler_docx(caminho_docx), dados_da_inicial(inicial), ler_correcoes(pasta)
     base = {**{k: v for k, v in da_inicial.items() if v}, **{k: v for k, v in do_docx.items() if v}}
-    for _, _, c_pessoa, c_nome, c_doc in POLOS.values():  # sugestão do tipo de pessoa (vai na coluna "inicial")
+    # réu acrescentado ou tirado na ficha (só o nome dos réus 2, 3...: no TJMT a sugestão continua a de sempre)
+    base = {**base, **{k: v for k, v in correcoes.items() if re.fullmatch(r"entidade ([2-9]|\d\d+)", k)}}
+    for c_pessoa, c_nome, c_doc in pessoas_do_processo(base):  # sugestão do tipo de pessoa (vai na coluna "inicial")
         da_inicial.setdefault(c_pessoa, identificar_pessoa(base.get(c_nome), base.get(c_doc)))
     return {c: (do_docx.get(c, ""), da_inicial.get(c) or "", correcoes.get(c, ""))
             for c in set(do_docx) | set(da_inicial) | set(correcoes)}
@@ -768,12 +898,12 @@ def preparar(pasta):
     if errados:
         sys.exit(f"Correção inválida: {'; '.join(errados)}")
     dados = completar_com_inicial({**do_docx, **correcoes}, inicial, fixos=correcoes)
-    for polo, (_, _, c_pessoa, c_nome, c_doc) in POLOS.items():  # cada tipo de pessoa exige um documento
+    for c_pessoa, c_nome, c_doc in pessoas_do_processo(dados):  # cada tipo de pessoa exige um documento
         pessoa, nome = dados[c_pessoa], dados[c_nome]
         if pessoa not in PESSOAS:
             sys.exit(f"Tipo de pessoa inválido para '{nome}': '{pessoa}'. Escolha na ficha do cliente.")
         doc = dados.get(c_doc, "") or (CNPJ_CONHECIDO.get(nome.upper(), "") if pessoa == "ÓRGÃO PÚBLICO" else "")
-        erro = erro_documento(pessoa, doc)
+        erro = "" if TRIBUNAL["varios_reus"] and pessoa == "ÓRGÃO PÚBLICO" and orgao_publico(nome) else erro_documento(pessoa, doc)
         if erro:
             sys.exit(f"'{nome}' ({pessoa.lower()}): {erro}. Corrija na ficha do cliente.")
     origem = {c: ("corrigido" if c in correcoes else
@@ -817,11 +947,21 @@ def abrir_navegador():
         contexto.grant_permissions(["local-network-access"], origin=origem)
     pagina = contexto.pages[0] if contexto.pages else contexto.new_page()
 
-    def alerta(dialogo):
-        log(f"  Alerta do navegador: {dialogo.message}")
-        dialogo.accept()
-    pagina.on("dialog", alerta)
+    pagina.on("dialog", responder_alerta)
     return pagina
+
+
+def responder_alerta(dialogo):
+    """Alerta do navegador: anota (o login com certificado só avisa por alerta, ex.: PJeOffice fechado) e aceita.
+    Pergunta de excluir/remover o robô recusa: nenhuma etapa dele exclui nada, e aceitar apagou um anexo do
+    rascunho (18/12/2026, alguém mexendo no Chrome enquanto o robô recarregava a página)."""
+    log(f"  Alerta do navegador: {dialogo.message}")
+    alertas.append(dialogo.message)
+    if re.search(r"exclu|remov|apag", dialogo.message, re.I):
+        log("  (recusado: o robô não exclui nada)")
+        dialogo.dismiss()
+    else:
+        dialogo.accept()
 
 
 def esperar_ate(condicao, timeout=30, intervalo=0.25):
@@ -887,6 +1027,15 @@ def gravar_config(config):
 
 ERRO_LOGIN = "#input-error, #input-error-otp-code, .kc-feedback-text, .alert-error, #mensagemErroLogin, .rich-messages"
 ERRO_NA_TELA = ".rich-messages, .alert-danger"  # os avisos do PJe nas telas do cadastro
+# órgão público do TRF1 (pesquisa pelo nome; telas lidas em 18/12/2026)
+SEL_ORGAO_NOME = "input[id$=':preCadastroPessoaFisica_nomePJ']"
+SEL_ORGAO_PESQUISAR = "input[id$=':btnPesquisarOrgaoPublico']"
+SEL_ORGAO_RESULTADO = "[id='preCadastroPessoaFisicaForm:orgaoPublicoList'] tbody tr"  # 5 por página; o CNPJ é a última célula
+SEL_ORGAO_PROXIMA = "[id='preCadastroPessoaFisicaForm:orgaoPublicoListPanel'] .rich-inslider-inc-horizontal"
+# ponytail: o botão de inserir não foi visto no TRF1 (aparece depois de escolher a linha); este é o do TJMT. Confirmar na Tarefa 10.
+SEL_ORGAO_INSERIR = "input[id$=':btnInserirOrgPub']"
+MAX_PAGINAS_ORGAO = 200  # o INSS tem 131 páginas de unidades
+SEL_JUIZO_DIGITAL = "input[id$='solicitadoJuizo100PorCentoDigitalSelectOneRadio:{}']"  # 0 = Sim, 1 = Não (aba Características)
 NOVO_AUTENTICADOR = "#kc-totp-settings-form"  # página do QR: o PJe quer um autenticador novo (pediram 'Configurar novo dispositivo')
 CONFIGURE_NO_ROBO = "Em Configurações > Login do PJe, clique em 'Configurar o código pelo robô'."
 
@@ -1026,37 +1175,94 @@ def cpf_e_senha(d, config):
     sys.exit(f"O PJe recusou o login: {mensagens_da_tela(d)}")
 
 
-def entrar(d):
-    """Login por CPF + senha + código TOTP (sem certificado). Os três vêm do config.json.
-    Se a sessão ainda estiver ativa, só confere o painel."""
+alertas = []  # mensagens dos alertas do navegador (o handler de abrir_navegador guarda aqui)
+ESPERA_CERTIFICADO = 120  # s: na 1ª vez o PJeOffice pode abrir a janela dele (escolher o certificado, senha)
+entrou_com_certificado = False  # a sessão aberta agora foi feita com o certificado (a de senha não busca CPF novo na Receita)
+
+
+def com_certificado(d):
+    """Login pelo botão CERTIFICADO DIGITAL: a página chama o PJeOffice deste computador (localhost:8800), que
+    assina o desafio com o certificado e o PJe entra. Os erros chegam como alerta do navegador."""
+    global entrou_com_certificado
+    d.goto(URL_LOGIN)
+    esperar_ate(lambda: d.query_selector("#kc-pje-office") or logado(d))
+    if not logado(d):
+        log("Fazendo login (certificado digital, pelo PJeOffice)...")
+        alertas.clear()
+        clicar(d, "#kc-pje-office")
+        try:
+            esperar_ate(lambda: logado(d) or d.query_selector("#otp") or d.query_selector(NOVO_AUTENTICADOR) or alertas
+                        or mensagens_da_tela(d), ESPERA_CERTIFICADO)
+        except TempoEsgotado:
+            sys.exit(f"O PJeOffice não respondeu em {ESPERA_CERTIFICADO // 60} minutos. Veja se ele abriu uma janela pedindo "
+                     "para escolher o certificado ou a senha dele, e tente de novo.")
+        if "encontrar o PJe Office" in " ".join(alertas):
+            sys.exit("O PJeOffice não está aberto neste computador. Abra o PJeOffice Pro (precisa dele e do certificado "
+                     "instalados aqui) e tente de novo, ou, em Ajustes > Acesso ao PJe, volte para CPF, senha e código.")
+        if d.query_selector(NOVO_AUTENTICADOR):
+            sys.exit("O PJe está pedindo para cadastrar um autenticador novo (alguém clicou em 'Configurar novo "
+                     "dispositivo'). " + CONFIGURE_NO_ROBO)
+        if d.query_selector("#otp"):  # o PJe pede o código de 2 fatores também depois do certificado
+            digitar_codigo(d, ler_config())
+        elif not logado(d):
+            sys.exit(f"O login com certificado não deu certo: {' | '.join(alertas) or mensagens_da_tela(d)}")
+    entrou_com_certificado = True
+
+
+def sair_do_pje(d):
+    sair = d.query_selector("a[href*='logout.seam']")
+    if sair:
+        d.goto(urljoin(d.url, sair.get_attribute("href")))
+
+
+def com_senha(d):
+    """Login por CPF + senha + código TOTP, os três do config.json."""
+    global entrou_com_certificado
+    entrou_com_certificado = False
     config = ler_config()
     if not (config.get("cpf") and config.get("senha")):
         sys.exit("Falta o login do PJe (CPF e senha). Preencha em Configurações > Login do PJe e clique em Salvar alterações.")
-    try:
-        if logado(d):  # recuperando no meio do cadastro com a sessão viva: não precisa logar de novo
-            return d
-    except ErroDoNavegador:
-        pass
     tela = cpf_e_senha(d, config)
     if tela == "novo autenticador":  # não conclui sozinho no meio do cadastro: trocaria o código do celular do advogado
         sys.exit("O PJe está pedindo para cadastrar um autenticador novo (alguém clicou em 'Configurar novo dispositivo'). "
                  + CONFIGURE_NO_ROBO)
     if tela == "codigo":
-        if not config.get("totp_key"):
-            sys.exit("Falta a chave do autenticador do PJe. " + CONFIGURE_NO_ROBO)
-        chave = limpar_chave(config["totp_key"])
-        if not chave:
-            sys.exit(f"{CHAVE_INVALIDA[0].upper()}{CHAVE_INVALIDA[1:]}. Cole de novo em Configurações > Login do PJe "
-                     "ou clique em 'Configurar o código pelo robô'.")
-        visivel(d, "#otp").fill(pyotp.TOTP(chave).now())
-        visivel(d, "xpath=//input[@type='submit' or @value='VALIDAR' or @value='Validar']").click()
-        try:
-            esperar_ate(lambda: logado(d) or mensagens_da_tela(d), 40)
-        except TempoEsgotado:
-            pass  # a espera abaixo dá o erro de tempo (e o cadastro tenta de novo)
-        if "inválido" in mensagens_da_tela(d).lower():
-            sys.exit("O PJe recusou o código do autenticador: a chave guardada não vale mais (alguém configurou um "
-                     "dispositivo novo?). " + CONFIGURE_NO_ROBO)
+        digitar_codigo(d, config)
+
+
+def digitar_codigo(d, config):
+    """Tela do código de 2 fatores (vem depois da senha e também depois do certificado): o código da chave guardada."""
+    if not config.get("totp_key"):
+        sys.exit("Falta a chave do autenticador do PJe. " + CONFIGURE_NO_ROBO)
+    chave = limpar_chave(config["totp_key"])
+    if not chave:
+        sys.exit(f"{CHAVE_INVALIDA[0].upper()}{CHAVE_INVALIDA[1:]}. Cole de novo em Configurações > Login do PJe "
+                 "ou clique em 'Configurar o código pelo robô'.")
+    visivel(d, "#otp").fill(pyotp.TOTP(chave).now())
+    visivel(d, "xpath=//input[@type='submit' or @value='VALIDAR' or @value='Validar']").click()
+    try:
+        esperar_ate(lambda: logado(d) or mensagens_da_tela(d), 40)
+    except TempoEsgotado:
+        pass  # a espera de entrar() dá o erro de tempo (e o cadastro tenta de novo)
+    if "inválido" in mensagens_da_tela(d).lower():
+        sys.exit("O PJe recusou o código do autenticador: a chave guardada não vale mais (alguém configurou um "
+                 "dispositivo novo?). " + CONFIGURE_NO_ROBO)
+
+
+def entrar(d):
+    """Login no PJe: com o certificado (PJeOffice) se estiver ligado em Ajustes, senão CPF, senha e código.
+    Se a sessão ainda estiver ativa (e foi feita do jeito escolhido), só confere o painel."""
+    certificado = LOGIN_CERTIFICADO or TRIBUNAL["certificado"]
+    try:
+        if d.url.startswith(TRIBUNAL["base"]) and logado(d):  # sessão de outro tribunal não vale
+            if not certificado or entrou_com_certificado:
+                return d  # recuperando no meio do cadastro com a sessão viva: não precisa logar de novo
+            # sessão de senha (ou de antes de reabrir o robô) e agora é com certificado: sai e entra de novo
+            log("Saindo do PJe para entrar com o certificado...")
+            sair_do_pje(d)
+    except ErroDoNavegador:
+        pass
+    com_certificado(d) if certificado else com_senha(d)
     esperar_ate(lambda: logado(d), 40)
     if "QuadroAviso" in d.url:  # aviso novo do tribunal: o robô segue, mas mostra no Console
         titulos = [e.inner_text().strip() for e in d.query_selector_all(
@@ -1082,10 +1288,9 @@ def configurar_codigo(d, pedir_link, guardar):
     config = ler_config()
     if not (config.get("cpf") and config.get("senha")):
         sys.exit("Salve o CPF e a senha do PJe antes de configurar o código.")
-    sair = d.query_selector("a[href*='logout.seam']") if logado(d) else None
-    if sair:  # com a sessão aberta o PJe não mostra a tela do código: sai antes
+    if logado(d):  # com a sessão aberta o PJe não mostra a tela do código: sai antes
         log("Saindo do PJe para configurar o código...")
-        d.goto(urljoin(d.url, sair.get_attribute("href")))
+        sair_do_pje(d)
     tela = cpf_e_senha(d, config)
     if tela == "logado":
         sys.exit("O PJe entrou sem pedir o código de 2 fatores: não há o que configurar.")
@@ -1189,7 +1394,7 @@ def log(msg):
 def anotar(tipo, **campos):
     """Guarda um acontecimento (cadastro, pausa, resolvido sozinho, correção) no histórico deste escritório.
     Se não der para gravar, o cadastro segue."""
-    linha = json.dumps({"tipo": tipo, "quando": time.strftime("%Y-%m-%dT%H:%M:%S"), **campos}, ensure_ascii=False)
+    linha = json.dumps({"tipo": tipo, "quando": time.strftime("%Y-%m-%dT%H:%M:%S"), "tribunal": TRIBUNAL["sigla"], **campos}, ensure_ascii=False)
     try:
         os.makedirs(os.path.dirname(ARQUIVO_HISTORICO), exist_ok=True)
         with open(ARQUIVO_HISTORICO, "a", encoding="utf-8") as f:
@@ -1365,20 +1570,31 @@ def competencia(d, dados):
                    "Incluir e depois em Continuar.")
 
 
+def codigos_de_assunto(texto):
+    """'1156 - DIREITO DO CONSUMIDOR, 7779 - Indenização...' -> ['1156', '7779']: o código no começo e depois de
+    cada vírgula ou ponto e vírgula (no TRF1 um assunto complementar só entra depois de um que não seja)."""
+    return re.findall(r"(?:^|[,;])\s*(\d+)", texto)
+
+
 def assunto(d, dados):
-    """Digita o código, pesquisa e clica em Adicionar no resultado de baixo."""
-    codigo = re.match(r"\d+", dados["assunto principal"])[0]
-    no_processo = f"xpath=//table[starts-with(@id,'l_processoAssuntoListList')]//td[normalize-space()='{codigo}']"
+    """Para cada código, na ordem: digita, pesquisa e clica em Adicionar no resultado de baixo."""
     clicar(d, "[id='assunto_lbl']")
-    if d.query_selector_all(no_processo):
-        log(f"  O assunto {codigo} já está no processo.")
-        return
-    visivel(d, "input[id$=':codAssuntoTrf']").fill(codigo)
-    clicar(d, "[id='r_processoAssuntoListSearchForm:search']")
-    visivel(d, f"xpath=//table[starts-with(@id,'r_processoAssuntoListList')]//tr[td[normalize-space()='{codigo}']]"
-               "//a[@title='Adicionar']").click()
-    aguardar(d)
-    esperar_ate(lambda: d.query_selector_all(no_processo))
+    for codigo in codigos_de_assunto(dados["assunto principal"]):
+        no_processo = f"xpath=//table[starts-with(@id,'l_processoAssuntoListList')]//td[normalize-space()='{codigo}']"
+        if d.query_selector_all(no_processo):
+            log(f"  O assunto {codigo} já está no processo.")
+            continue
+        visivel(d, "input[id$=':codAssuntoTrf']").fill(codigo)
+        clicar(d, "[id='r_processoAssuntoListSearchForm:search']")
+        try:
+            adicionar = visivel(d, f"xpath=//table[starts-with(@id,'r_processoAssuntoListList')]//tr[td[normalize-space()="
+                                   f"'{codigo}']]//a[@title='Adicionar']")
+        except TempoEsgotado:  # ex.: 1156 é só a categoria (DIREITO DO CONSUMIDOR) e a pesquisa dá 0 resultados
+            raise Problema(f"O PJe não achou o assunto {codigo} para escolher (ou ele é só uma categoria). Confira o "
+                           "código em Ajustes (ou na ficha do cliente), adicione o assunto à mão e clique em Continuar.")
+        adicionar.click()
+        aguardar(d)
+        esperar_ate(lambda: d.query_selector_all(no_processo))
 
 
 def linhas_da_grade(d, grid):
@@ -1423,22 +1639,80 @@ def escolher_pessoa(d, pessoa):
                    "na ficha do cliente, ou vincule à mão e clique em Continuar.")
 
 
-def parte(d, dados, polo):
-    """Vincula a parte do polo ('A' ativo, 'P' passivo) pelo caminho do tipo de pessoa dela."""
+def orgao_publico_pelo_nome(d, busca, grid, cnpj=None):
+    """TRF1: pesquisa o órgão pelo nome e escolhe a linha. Com `cnpj`, passa as páginas do resultado até a linha desse
+    CNPJ (o INSS tem uma unidade por CNPJ); sem, só vale se o resultado tiver uma linha."""
+    visivel(d, SEL_ORGAO_NOME).fill(busca)
+    clicar(d, SEL_ORGAO_PESQUISAR)
+
+    def linhas():  # [(nome, cnpj, id do rádio)] da página; o CNPJ é a última célula
+        achadas = []
+        for tr in d.query_selector_all(SEL_ORGAO_RESULTADO):
+            celulas = [td.inner_text().strip() for td in tr.query_selector_all("td")]
+            radio = tr.query_selector("div[id$=':radionButtonOrgao']")
+            if len(celulas) >= 3 and radio:
+                achadas.append((celulas[-3], celulas[-1], radio.get_attribute("id")))
+        return achadas
+
+    def total():
+        m = re.search(r"(\d+)\s+resultados?\s+encontrados?", d.inner_text("body"), re.I)
+        return m[1] if m else len(linhas())
+
+    if cnpj:
+        alvo, achou = re.sub(r"\D", "", cnpj), None  # só os dígitos: a tabela pode vir sem máscara
+        for n in range(1, MAX_PAGINAS_ORGAO + 1):
+            pagina = linhas()
+            achou = next((l for l in pagina if re.sub(r"\D", "", l[1]) == alvo), None)
+            if achou:
+                break
+            if parar:
+                sys.exit("Parado pelo usuário.")
+            if n % 10 == 0:
+                log(f"    Procurando o CNPJ {cnpj}: página {n} ({total()} resultados)...")
+            # a seta direto, sem clicar(): o destaque e a pausa em cada uma das 131 páginas do INSS somavam ~10 minutos
+            visivel(d, SEL_ORGAO_PROXIMA).click()
+            try:  # na última página a seta não muda nada; 10 s para uma página lenta não virar "não achei"
+                esperar_ate(lambda: linhas() != pagina, 10)
+            except TempoEsgotado:
+                break
+        if not achou:
+            raise Problema(f"Não achei o CNPJ {cnpj} entre os {total()} resultados de '{busca}'. "
+                           "Escolha o certo, clique em Inserir e depois em Continuar.")
+    else:
+        pagina = linhas()
+        if len(pagina) != 1:
+            nomes = "; ".join(f"{n} ({c})" for n, c, _ in pagina[:10]) or "nenhum resultado"
+            raise Problema(f"A busca '{busca}' trouxe {total()} resultados: {nomes}. "
+                           "Escolha o certo, clique em Inserir e depois em Continuar.")
+        achou = pagina[0]
+    clicar(d, f"[id='{achou[2]}'] a")
+    # a grade mostra "... - CNPJ: 00.000.000/0000-00": conferir pelo CNPJ da linha não depende de acento no nome
+    vincular(d, SEL_ORGAO_INSERIR, grid, formatar_documento(achou[1]) or busca)
+
+
+def parte(d, dados, polo, n=1):
+    """Vincula a parte do polo ('A' ativo, 'P' passivo) pelo caminho do tipo de pessoa dela. `n`: qual réu (TRF1)."""
     grid, c_papel, c_pessoa, c_nome, c_doc = POLOS[polo]
+    if polo == "P":
+        c_pessoa, c_nome, c_doc = chaves_do_reu(n)
     pessoa, nome = dados[c_pessoa], dados[c_nome]
-    doc = re.sub(r"\D", "", dados.get(c_doc, "")) or CNPJ_CONHECIDO.get(nome.upper(), "")  # conferido em preparar()
+    endereco = dados.get("endereço" if polo == "A" else c_pessoa.replace("pessoa", "endereço")) or ""  # o da inicial
+    doc = re.sub(r"\D", "", dados.get(c_doc) or "") or CNPJ_CONHECIDO.get(nome.upper(), "")  # conferido em preparar()
+    pelo_nome = pessoa == "ÓRGÃO PÚBLICO" and TRIBUNAL["orgao_pelo_nome"]
+    busca = (orgao_publico(nome) or nome) if pelo_nome else nome  # o nome que o PJe acha, e que a grade mostra
     # a grade mostra "NOME - CPF: 000.000.000-00": procurar pelo documento não depende de como o nome foi escrito
-    procurar = formatar_documento(doc) if doc else "MINISTÉRIO PÚBLICO" if pessoa == "MINISTÉRIO PÚBLICO" else nome
+    procurar = formatar_documento(doc) if doc else "MINISTÉRIO PÚBLICO" if pessoa == "MINISTÉRIO PÚBLICO" else busca
     if ja_vinculado(d, grid, procurar):
         log(f"  {nome} já está no polo {'ativo' if polo == 'A' else 'passivo'}.")
         return
     abrir_modal_parte(d, polo, dados[c_papel])
     escolher_pessoa(d, pessoa)
     if pessoa == "FÍSICA":
-        pessoa_fisica(d, nome, doc, grid, *((dados.get("endereço", ""), dados.get("raça", "")) if polo == "A" else ("", "")))
+        pessoa_fisica(d, nome, doc, grid, endereco, dados.get("raça", "") if polo == "A" else "")
     elif pessoa == "ÓRGÃO PÚBLICO":  # Jurídica + órgão público, buscado pelo CNPJ
         clicar(d, "input[id$='isOrgaoPublico1SelectOneRadio:0']")    # Órgão público? Sim
+        if pelo_nome:  # TRF1: não tem busca pelo CNPJ
+            return orgao_publico_pelo_nome(d, busca, grid, formatar_documento(doc) if doc else None)
         digitar(d, "input[id$=':preCadastroPessoaFisica_cnpjPessoaJuridica']", doc)
         clicar(d, "input[id$=':btnPesquisarOrgaoPublico2']")
         clicar(d, "a[id*=':preCadastroPessoaFisica_orgaoPublicoList:0:']")
@@ -1447,17 +1721,53 @@ def parte(d, dados, polo):
         clicar(d, "a[id*=':preCadastroPessoaFisica_orgaoPublicoList2:0:']")
         vincular(d, "input[id$=':btnInserirOrgPub2']", grid, "MINISTÉRIO PÚBLICO")
     elif pessoa == "JURÍDICA":
-        # ponytail: pesquisa e para; o resto do caminho (empresa que não é órgão público) ainda não foi visto no PJe
-        clicar(d, "input[id$='isOrgaoPublico1SelectOneRadio:1']")    # Órgão público? Não
-        digitar(d, "input[id$=':preCadastroPessoaFisica_nrCPJ']", doc)
-        clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
-        raise Problema(f"Empresa pesquisada pelo CNPJ {doc}. Confira os dados e termine o vínculo de '{nome}' à mão "
-                       "(pessoa jurídica que não é órgão público ainda não foi testada até o fim). Depois clique em Continuar.")
+        pessoa_juridica(d, nome, doc, grid, endereco)
     else:  # ENTE OU AUTORIDADE: a busca pelo nome pode trazer muitas páginas; quem escolhe é a pessoa
         visivel(d, "input[id$=':preCadastroPessoaFisica_nomeEnte']").fill(nome)
         clicar(d, "input[id$=':btnPesquisarEnte']")
         raise Problema(f"Ente ou autoridade pesquisado pelo nome '{nome}'. Escolha o certo na lista, clique em "
                        "Inserir e depois em Continuar.")
+
+
+# 2º passo da empresa: a lista logo depois do rótulo "Razão social da parte no processo" (foto do usuário, TRF1)
+SEL_RAZAO_SOCIAL = ("xpath=//*[contains(normalize-space(text()), 'Razão social da parte')]/following::select[1]")
+
+
+def pessoa_juridica(d, nome, cnpj, grid, endereco=""):
+    """Empresa (não órgão público) pelo CNPJ: pesquisa, Confirmar, escolhe a razão social, confere o endereço e
+    vincula, como a pessoa física. Caminho ensinado no TRF1 em 18/12/2026 (empresas rés de verdade)."""
+    clicar(d, "input[id$='isOrgaoPublico1SelectOneRadio:1']")    # Órgão público? Não
+    digitar(d, "input[id$=':preCadastroPessoaFisica_nrCPJ']", cnpj)
+    clicar(d, "input[id$=':pesquisarDocumentoPrincipal']")
+    try:  # o PJe preenche o nome da empresa (Receita) no 1º passo
+        esperar_ate(lambda: next((e for e in d.query_selector_all("input[id$=':dsNomePJ']")
+                                  if e.is_visible() and valor(e).strip()), None))
+    except TempoEsgotado:
+        raise Problema(f"O PJe não trouxe a empresa do CNPJ {cnpj}: {mensagens_da_tela(d, ERRO_NA_TELA) or 'sem mensagem'}. "
+                       f"Vincule '{nome}' à mão e clique em Continuar.")
+    clicar(d, "input[id$=':btnConfirmarCadastro']")
+    tipo = d.query_selector("select[id$=':tpParteAlteracao']")  # como na física: o servidor só registra com 'change'
+    if tipo:
+        tipo.evaluate("e => e.dispatchEvent(new Event('change'))")
+        aguardar(d)
+    try:
+        opcoes = esperar_ate(lambda: opcoes_validas(d, SEL_RAZAO_SOCIAL))
+    except TempoEsgotado:
+        raise Problema(f"Não achei a lista 'Razão social da parte no processo' de '{nome}'. Escolha à mão, "
+                       "confira o endereço, clique em Vincular e depois em Continuar.")
+    escolher(d, SEL_RAZAO_SOCIAL, opcoes[0])  # ponytail: a 1ª razão social; o aviso abaixo mostra qual foi
+    if len(opcoes) > 1:
+        avisos.append(f"{nome}: o PJe ofereceu {len(opcoes)} razões sociais ({' | '.join(opcoes)}); o robô escolheu "
+                      f"'{opcoes[0]}'. Confira no rascunho.")
+    aguardar(d)
+    conferir_endereco(d, nome, endereco)
+    vincular(d, "input[id$=':btnInserirParteProcesso']", grid, formatar_documento(cnpj))
+
+
+def partes_passivas(d, dados):
+    """Polo passivo: cada réu (o TRF1 pode ter vários; o TJMT tem um)."""
+    for n in numeros_dos_reus(dados) if TRIBUNAL["varios_reus"] else [1]:
+        parte(d, dados, "P", n)
 
 
 def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
@@ -1468,8 +1778,9 @@ def pessoa_fisica(d, nome, cpf, grid, endereco="", raca=""):
     passo, nome_receita = esperar_ate(lambda: resultado_do_cpf(d))
     if not passo:
         raise Problema(f"O PJe não trouxe o CPF {cpf}: {nome_receita}" + (
-            " Login por senha não busca CPF novo na Receita: cadastre a parte à mão no Chrome do robô (ou entre "
-            "no PJe com o certificado) e clique em Continuar." if "certificado digital" in nome_receita else ""))
+            " Entrando com CPF e senha, o PJe não busca CPF novo na Receita. Pule este cliente, mude em Ajustes > "
+            "Acesso ao PJe para Certificado digital e mande cadastrar de novo." if "certificado digital" in nome_receita
+            and not LOGIN_CERTIFICADO else ""))
     if comparavel("nome completo", nome_receita) != comparavel("nome completo", nome):
         if not mesma_pessoa(nome_receita, nome):
             raise Problema(f"O CPF {cpf} é de '{nome_receita}', mas o documento diz '{nome}'. Parei sem vincular.")
@@ -1516,15 +1827,44 @@ def enderecos_da_parte(d):
 
 
 def conferir_endereco(d, nome, endereco=""):
-    """Aba ENDEREÇOS da parte: precisa ter endereço cadastrado. Usa o que já está lá
-    (não clicar em 'Usar no processo': já vem marcado e clicar desmarca/dá erro). Sem nenhum, cadastra o da inicial."""
+    """Aba ENDEREÇOS da parte: precisa ter endereço cadastrado. Sem nenhum, cadastra o da inicial. No TRF1 o
+    endereço do processo é o da inicial: usa a linha com o CEP dela e, se o PJe não tem esse CEP, cadastra.
+    (No TJMT usa o que já está lá: o 'Usar no processo' já vem marcado e clicar desmarca/dá erro.)"""
     clicar(d, "[id='formInserirParteProcesso:enderecoUsuario_lbl']")
     enderecos = enderecos_da_parte(d)
-    if not enderecos:
+    cep = (partes_do_endereco(endereco) or {}).get("cep") if TRIBUNAL["marcar_endereco"] else None
+    if not enderecos or (cep and not any(cep in e for e in enderecos)):
         cadastrar_endereco(d, nome, endereco)
         enderecos = enderecos_da_parte(d)
     log(f"  Endereço(s) de {nome}: {' / '.join(enderecos)}")
-    avisos.append(f"Endereço usado para {nome}: {enderecos[0]} (confira se está atualizado).")
+    usado = usar_endereco_no_processo(d, cep)
+    avisos.append(f"Endereço usado para {nome}: {usado} (confira se está atualizado).")
+
+
+def usar_endereco_no_processo(d, cep=None):
+    """TRF1: o 'Usar no processo' vem desmarcado e o PJe recusa vincular sem ele ("Selecione ao menos um
+    endereço"): marca a linha do `cep` (o da inicial) ou, sem ele, a 1ª. No TJMT não mexe. Devolve o endereço usado."""
+    linhas = [tr for tr in d.query_selector_all("table[id*='enderecoGridTabList'] tbody tr") if tr.inner_text().strip()]
+    linha = next((tr for tr in linhas if cep and cep in tr.inner_text()), linhas[0])
+    if TRIBUNAL["marcar_endereco"]:
+        caixa = linha.query_selector("input[type='radio'], input[type='checkbox']")
+        if caixa and not caixa.is_checked():  # ponytail: sem caixa reconhecível, o vincular avisa como antes
+            destacar(caixa)
+            log("    marcar: Usar no processo")
+            caixa.click()
+            aguardar(d)
+    return " ".join(linha.inner_text().split())
+
+
+def sugestao_do_cep(d):
+    """A sugestão que o PJe abre ao digitar o CEP. None se ele não conhece o CEP: aí a lista mostra só
+    'Termo não encontrado', que não é endereço (clicar nela travava a tela no TRF1)."""
+    try:
+        linha = esperar_ate(lambda: next((tr for tr in d.query_selector_all("table[id$=':suggest'] tr")
+                                          if tr.is_visible() and tr.inner_text().strip()), None), 20)
+    except TempoEsgotado:
+        return None
+    return None if "não encontrado" in linha.inner_text().lower() else linha
 
 
 def cadastrar_endereco(d, nome, endereco):
@@ -1534,18 +1874,16 @@ def cadastrar_endereco(d, nome, endereco):
     if not partes:
         raise Problema(f"{nome} não tem endereço cadastrado no PJe e não achei o endereço na inicial. Cadastre o "
                        "endereço da parte no Chrome (ou preencha na ficha do cliente) e clique em Tentar de novo.")
-    log(f"  {nome} sem endereço no PJe: cadastrando o da inicial ({endereco}).")
+    log(f"  {nome}: cadastrando no PJe o endereço da inicial ({endereco}).")
     cep = visivel(d, "input[id$=':cadastroPartePessoaEnderecoCEP']")
     destacar(cep)
     cep.fill("")
     cep.focus()
     d.keyboard.type(partes["cep"], delay=100)  # a sugestão só abre com os 9 caracteres (00000-000), tecla a tecla
-    try:
-        sugestao = esperar_ate(lambda: next((tr for tr in d.query_selector_all("table[id$=':suggest'] tr")
-                                             if tr.is_visible() and tr.inner_text().strip()), None), 20)
-    except TempoEsgotado:
-        raise Problema(f"O PJe não achou o CEP {partes['cep']} de {nome}. Confira o CEP, cadastre o endereço no Chrome "
-                       "e clique em Tentar de novo.")
+    sugestao = sugestao_do_cep(d)
+    if not sugestao:
+        raise Problema(f"O PJe não achou o CEP {partes['cep']} de {nome}. O CEP pode estar errado na inicial: "
+                       "corrija na ficha do cliente (ou cadastre o endereço no Chrome) e clique em Tentar de novo.")
     log(f"    escolher: {' '.join(sugestao.inner_text().split())}")
     sugestao.click()
     aguardar(d)
@@ -1564,12 +1902,19 @@ def cadastrar_endereco(d, nome, endereco):
         elif valor(e).strip():
             log(f"    {campo}: '{valor(e).strip()}' (preenchido pelo PJe)")
     clicar(d, "input[id$=':cadastroPartePessoaEnderecobtnGravarEndereco']")
-    try:
-        esperar_ate(lambda: enderecos_da_parte(d))
+    try:  # a lista pode já ter outros endereços: espera a linha deste CEP
+        esperar_ate(lambda: any(partes["cep"] in e for e in enderecos_da_parte(d)))
     except TempoEsgotado:
         raise Problema(f"O PJe não incluiu o endereço de {nome}: {mensagens_da_tela(d, ERRO_NA_TELA) or 'sem mensagem'}. Cadastre no Chrome e "
                        "clique em Tentar de novo.")
     avisos.append(f"Endereço de {nome} cadastrado no PJe a partir da inicial: {endereco}.")
+
+
+def juizo_digital(d, dados):
+    """Aba Características, só no TRF1: 'Deseja solicitar juízo 100% digital?'"""
+    if TRIBUNAL["juizo_digital"]:
+        sim = dados.get("juízo 100% digital", "SIM").strip().upper().startswith("S")
+        clicar(d, SEL_JUIZO_DIGITAL.format(0 if sim else 1))
 
 
 def caracteristicas(d, dados):
@@ -1577,6 +1922,7 @@ def caracteristicas(d, dados):
     clicar(d, "[id='processoPrioridadeProcesso_lbl']")
     clicar(d, f"input[id$='justicaGratuitaSelectOneRadio:{0 if sim('justiça gratuita') else 1}']")
     clicar(d, f"input[id$='tutelaLiminarSelectOneRadio:{0 if sim('pedido de liminar ou antecipação de tutela') else 1}']")
+    juizo_digital(d, dados)
 
     digitar(d, "input[id$=':valorCausa']", re.sub(r"\D", "", dados["valor da causa"]))  # já conferido em completar_com_inicial()
     clicar(d, "input[id$=':salvaCaracteristicaProcessoButton']")  # sem Salvar a seção não grava
@@ -1626,6 +1972,9 @@ def documentos(d, inicial, anexos, refazendo=False):
         if ja == total:
             log("  A inicial e os anexos já estão no rascunho.")
             return
+        if ja > total:
+            raise Problema(f"O rascunho tem {ja} documentos e a pasta só {total} (a inicial e {total - 1} anexos). "
+                           "Confira na aba Protocolar inicial se algum foi enviado duas vezes e clique em Continuar.")
         if ja:
             continuar_documentos(d, anexos, ja, total)
             return
@@ -1656,11 +2005,15 @@ ESPERA_ASSINATURA = 180  # s: o PJeOffice pode pedir a senha do certificado A1 n
 PJEOFFICE_FORA = "[id='mpPJeOfficeIndisponivelContainer']"  # janela do PJe "O aplicativo PJeOffice não está disponível!"
 
 
-def assinar(d, refazendo=False, cliente=""):
+def assinar(d, total, cliente=""):
     """Clica em 'Assinar documento(s)' (aba Incluir petições) e espera o PJeOffice deste computador assinar com o
-    certificado A1. NÃO protocola: protocolar continua com o advogado."""
-    if refazendo:  # rascunho reaberto: volta para a aba dos documentos
-        clicar(d, "[id='novoAnexo_lbl']")
+    certificado A1. NÃO protocola: protocolar continua com o advogado.
+    Só assina com os `total` documentos da pasta no rascunho: a etapa 6 pode ter sido "continuada" pela metade."""
+    ja = documentos_no_rascunho(d)
+    if ja != total:
+        raise Problema(f"O rascunho tem {ja} de {total} documentos da pasta: não assino pela metade. Anexe o que "
+                       "falta na aba Incluir petições e clique em Repetir (ou assine à mão e clique em Continuar).")
+    clicar(d, "[id='novoAnexo_lbl']")  # a contagem fica na aba Protocolar inicial: volta para a dos documentos
     try:
         esperar_ate(lambda: assinar_liberado(d))
     except TempoEsgotado:
@@ -1698,12 +2051,17 @@ def continuar_documentos(d, anexos, ja, total):
     nomes = "; ".join(os.path.basename(a) for a in faltam)
     log(f"  O rascunho já tem {ja} de {total} documentos. Continuando do {os.path.basename(faltam[0])}...")
     clicar(d, "[id='novoAnexo_lbl']")
+    pdf = d.query_selector("[id='raTipoDocPrincipal:0']")  # TRF1: reaberto, volta em "Editor de texto"
+    if pdf and not pdf.is_checked():  # o ADICIONAR dos anexos só aparece em "Arquivo PDF"
+        log("    marcar: Arquivo PDF")
+        pdf.click()
+        aguardar(d)
     try:
         esperar_ate(lambda: d.query_selector_all("input.dz-hidden-input"))
     except TempoEsgotado:
         # ponytail: a aba depois da inicial salva ainda não foi vista pelo robô; a foto/HTML da pausa mostra como ela é
         raise Problema(f"Não achei onde adicionar anexos na aba Incluir petições. Faltam {len(faltam)}: {nomes}. "
-                       "Envie à mão (tipo 'Documento de comprovação') e clique em Continuar.")
+                       f"Envie à mão (tipo '{TIPOS_ANEXO[1]}') e clique em Continuar.")
     base = len(d.query_selector_all(".dz-preview"))  # o que a lista já mostra fica antes dos novos
     for k, anexo in enumerate(faltam):
         adicionar_anexo(d, ja - 1 + k, anexo, linha=base + k)
@@ -1819,11 +2177,11 @@ ETAPAS = [  # (nome, função(driver, cliente, refazendo))
     ("Dados iniciais", lambda d, c, r: dados_iniciais(d, c["dados"])),
     ("Assuntos", lambda d, c, r: assunto(d, c["dados"])),
     ("Partes - polo ativo", lambda d, c, r: parte(d, c["dados"], "A")),
-    ("Partes - polo passivo", lambda d, c, r: parte(d, c["dados"], "P")),
+    ("Partes - polo passivo", lambda d, c, r: partes_passivas(d, c["dados"])),
     ("Características", lambda d, c, r: caracteristicas(d, c["dados"])),
     ("Petições e documentos", lambda d, c, r: documentos(d, c["inicial"], c["anexos"], r)),
 ]
-ETAPA_ASSINATURA = ("Assinatura", lambda d, c, r: assinar(d, r, os.path.basename(c["pasta"])))
+ETAPA_ASSINATURA = ("Assinatura", lambda d, c, r: assinar(d, 1 + len(c["anexos"]), os.path.basename(c["pasta"])))
 
 
 def etapas_do_cadastro():
@@ -1880,8 +2238,10 @@ def cadastrar(cliente):
     Se o cliente já tem rascunho (rascunho.json), continua dele: as etapas 2 a 6 conferem o que já está feito."""
     avisos.clear()
     dados_, origem_ = cliente["dados"], cliente["origem"]
-    da_inicial = [f"{c} ({dados_[c]})" for c, o in origem_.items() if o == "inicial"]
-    por_regra = [f"{c} ({dados_[c]})" for c, o in origem_.items() if o == "regra"]
+    reus = numeros_dos_reus(dados_)  # réu tirado na ficha: o que sobrou dele não é vinculado, não entra no "confira"
+    tirado = lambda c: (m := re.fullmatch(r"(?:entidade|cnpj|pessoa passivo) (\d+)", c)) and int(m[1]) not in reus
+    da_inicial = [f"{c} ({dados_[c]})" for c, o in origem_.items() if o == "inicial" and not tirado(c)]
+    por_regra = [f"{c} ({dados_[c]})" for c, o in origem_.items() if o == "regra" and not tirado(c)]
     if da_inicial:
         avisos.append(f"Tirado da inicial, confira: {'; '.join(da_inicial)}.")
     if por_regra:

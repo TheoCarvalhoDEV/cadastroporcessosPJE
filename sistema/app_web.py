@@ -49,6 +49,11 @@ estado = {"tarefa": "", "atual": "", "log": [], "pausa": None, "resultados": {},
 respostas = queue.Queue()
 trava = threading.Lock()
 escritorio = robo.carregar_escritorio()
+if not robo.SERVIDOR:  # o servidor é só do TJMT; no computador, vale o tribunal que a chave deixou
+    try:
+        escritorio = robo.usar_tribunal(escritorio.get("tribunal", "TJMT"))
+    except ValueError:
+        escritorio = robo.usar_tribunal("TJMT")
 
 robo.saida = estado["log"].append  # o Console da página lê daqui
 
@@ -78,13 +83,15 @@ def raiz():
         pasta = os.path.join(robo.DADOS, "clientes")
         os.makedirs(pasta, exist_ok=True)
         return pasta
+    if robo.TRIBUNAL["sigla"] != "TJMT":  # cada tribunal tem a sua pasta; sem ela, "" (a página pede em Ajustes)
+        return escritorio.get("tribunais", {}).get(robo.TRIBUNAL["sigla"], {}).get("pasta_clientes", "")
     return escritorio.get("pasta_clientes") or os.path.dirname(robo.PASTA)
 
 
 def pasta_do_cliente(nome):
     """Só aceita nome de pasta de cliente que está na lista (nada de caminho vindo da página)."""
     pasta = os.path.join(raiz(), nome)
-    if pasta not in robo.pastas_de_clientes(raiz()):
+    if not raiz() or pasta not in robo.pastas_de_clientes(raiz()):
         abort(404, "Pasta de cliente não encontrada. Clique em Atualizar a lista.")
     return pasta
 
@@ -140,9 +147,14 @@ acordar_ia = threading.Event()
 TENTAR_DE_NOVO_IA = 30 * 60  # segundos depois de uma falha (cota, rede, PDF ilegível)
 
 
+def ia_ligada():
+    """A leitura pela IA só vale no TJMT: no TRF1 fica desligada, mesmo ligada no modo local."""
+    return robo.IA and robo.TRIBUNAL["sigla"] == "TJMT"
+
+
 def ler_pendentes_ia():
     """Lê com a IA as petições das pastas que ainda não têm leitura válida (uma de cada vez)."""
-    if not robo.IA:
+    if not ia_ligada():
         return
     for pasta in robo.pastas_de_clientes(raiz()):
         nome = os.path.basename(pasta)
@@ -342,15 +354,74 @@ def ver_estado():
                    ia_segundos=int(time.time() - estado["ia_desde"]) if estado["ia_lendo"] else 0, ia_ultima=estado["ia_ultima"])
 
 
+def ler_escritorio():
+    try:
+        with open(robo.ARQUIVO_ESCRITORIO, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def com_regras_do_tribunal(novo):
+    """O que a página mandou, pronto para gravar. Fora do TJMT, as regras do tribunal vão para tribunais.<sigla> e a
+    raiz (as do TJMT) fica como estava; "tribunal" e "tribunais" de outros tribunais nunca se perdem."""
+    for chave in ("tribunal", "tribunal_nome", "tribunais"):  # devolvidos por GET, não são regras
+        novo.pop(chave, None)
+    antigo = ler_escritorio()
+    sigla = robo.TRIBUNAL["sigla"]
+    todos = dict(antigo.get("tribunais", {}))
+    if sigla != "TJMT":
+        todos[sigla] = {c: novo.pop(c) for c in robo.tribunais.CHAVES_DO_TRIBUNAL if c in novo}
+        novo.update({c: antigo[c] for c in robo.tribunais.CHAVES_DO_TRIBUNAL if c in antigo})
+        novo["tribunal"] = sigla
+    elif "tribunal" in antigo:
+        novo["tribunal"] = antigo["tribunal"]
+    if sigla == "TJMT":
+        novo.pop("orgaos_publicos", None)  # o TJMT não tem órgãos públicos: o arquivo dele não ganha a chave
+    if todos:
+        novo["tribunais"] = todos
+    return novo
+
+
+def conferir_tribunal(corpo, sem_chave=None):
+    """A página mostra um tribunal e o servidor está em outro (a chave foi trocada em outra aba): 409, nada muda.
+    `sem_chave`: o tribunal de quem não manda "tribunal" (None = não confere)."""
+    tribunal = (corpo or {}).get("tribunal", sem_chave)
+    if not robo.SERVIDOR and tribunal is not None and tribunal != robo.TRIBUNAL["sigla"]:
+        abort(409, "O Autus foi trocado de tribunal em outra aba. Recarregue a página.")
+
+
+@app.post("/api/tribunal")
+def trocar_tribunal():
+    """A chave TJMT | TRF1 (só no computador, com o robô parado)."""
+    global escritorio
+    if robo.SERVIDOR:
+        abort(403, "No servidor, o tribunal é o TJMT.")
+    sigla = (request.get_json() or {}).get("sigla")
+    if sigla not in robo.tribunais.TRIBUNAIS:
+        abort(400, "Tribunal desconhecido.")
+    with trava:  # a mesma de em_tarefa: o robô não começa no meio da troca
+        if estado["tarefa"] or estado["pausa"]:
+            abort(409, "Espere o robô terminar (ou responda a pausa) para trocar de tribunal.")
+        robo.gravar_json(robo.ARQUIVO_ESCRITORIO, {**ler_escritorio(), "tribunal": sigla})
+        escritorio = robo.usar_tribunal(sigla)
+        estado["resultados"] = {}
+    return jsonify(ok=True, tribunal=sigla)
+
+
 @app.get("/api/escritorio")
 def ver_escritorio():
     pje = robo.ler_config()
-    return jsonify(servidor=robo.SERVIDOR, ia=robo.IA,
+    return jsonify(servidor=robo.SERVIDOR, ia=ia_ligada(),
+        tribunal=robo.TRIBUNAL["sigla"], tribunal_nome=robo.TRIBUNAL["nome"],
+        tribunais=[{"sigla": t["sigla"], "nome": t["nome"]} for t in robo.tribunais.TRIBUNAIS.values()],
+        orgaos_publicos=robo.ORGAOS_PUBLICOS,
         nome=escritorio.get("nome", ""), cor=escritorio.get("cor", COR_PADRAO), logo=escritorio.get("logo", ""), pasta_clientes=raiz(),
         assistente_feito=bool(escritorio.get("assistente_feito")),  # o primeiro acesso (assistente da página) terminou
-        pausa_segundos=robo.PAUSA_SEGUNDOS, assinar_no_fim=robo.ASSINAR, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
+        pausa_segundos=robo.PAUSA_SEGUNDOS, assinar_no_fim=robo.ASSINAR, login_certificado=robo.LOGIN_CERTIFICADO, raca_padrao=robo.RACA_PADRAO, prefixo_anexo=robo.PREFIXO_ANEXO,
         anexo_primeiro=robo.TIPOS_ANEXO[0], anexo_demais=robo.TIPOS_ANEXO[1], rotulos_docx=robo.ROTULOS_DOCX,
         partes_conhecidas=robo.CNPJ_CONHECIDO, cnpj_sempre=sorted(robo.CNPJ_SEMPRE),dicionario=robo.DICIONARIO, padrao=robo.PADRAO,
+        padrao_sempre=sorted(robo.PADRAO_SEMPRE),
         campos=CAMPOS, pessoas=list(robo.PESSOAS),
         pje={"cpf": pje.get("cpf", ""), "tem_senha": bool(pje.get("senha")), "tem_totp": bool(pje.get("totp_key"))})
 
@@ -361,6 +432,7 @@ def salvar_escritorio():
     if estado["tarefa"]:
         abort(409, "Espere o robô terminar para mudar a configuração.")
     novo = request.get_json()
+    conferir_tribunal(novo, "TJMT")  # aba antiga do outro tribunal: gravaria as regras e a pasta dele neste
     pje = novo.pop("pje", {})
     erros = []
     if pje.get("totp_key"):
@@ -384,14 +456,27 @@ def salvar_escritorio():
     sempre = novo.get("cnpj_sempre", [])
     if not isinstance(sempre, list) or any(n not in novo.get("partes_conhecidas", {}) for n in sempre):
         erros.append("réu marcado para usar sempre o CNPJ precisa estar nos réus conhecidos")
+    sempre = novo.get("padrao_sempre", [])
+    if not isinstance(sempre, list) or any(not novo.get("padrao", {}).get(c) for c in sempre):
+        erros.append("campo marcado para usar sempre o padrão precisa ter um valor escolhido")
     for t in novo.get("dicionario", []):
         if not t.get("frases"):
             erros.append(f"a linha do dicionário com o assunto '{t.get('assunto') or 'vazio'}' precisa de pelo menos uma palavra")
+    sigla = robo.TRIBUNAL["sigla"]
+    if not robo.SERVIDOR and os.path.isdir(novo.get("pasta_clientes", "")):  # uma pasta pertence a um tribunal só
+        gravado = ler_escritorio()
+        pastas = {"TJMT": gravado.get("pasta_clientes") or os.path.dirname(robo.PASTA),
+                  **{s: t.get("pasta_clientes") for s, t in gravado.get("tribunais", {}).items()}}
+        mesma = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+        for outro, pasta in pastas.items():
+            if outro != sigla and pasta and mesma(novo["pasta_clientes"], pasta):
+                abort(400, f"Use outra pasta para os clientes do {sigla}: essa é a do {outro}.")
     if erros:
         abort(400, "Confira: " + "; ".join(erros) + ".")
     novo["pausa_segundos"] = float(novo.get("pausa_segundos") or 0)
     novo["assinar_no_fim"] = novo.get("assinar_no_fim") is True and not robo.SERVIDOR  # servidor: sem certificado, não assina
-    robo.gravar_json(robo.ARQUIVO_ESCRITORIO, novo)
+    novo["login_certificado"] = novo.get("login_certificado") is True and not robo.SERVIDOR  # nem entra com ele
+    robo.gravar_json(robo.ARQUIVO_ESCRITORIO, com_regras_do_tribunal(novo))
     antigo = robo.ler_config()
     config = dict(antigo)  # o config.json tem outras chaves (folder_path, headless): mantém
     for chave in ("cpf", "senha", "totp_key"):
@@ -412,12 +497,12 @@ _mapa_cache = {"chave": None, "etag": "", "bruto": b"", "gzip": b""}
 @app.get("/api/mapa")
 def ver_mapa():
     try:
-        st = os.stat(mapear_pje.ARQUIVO)
-        chave = (st.st_mtime_ns, st.st_size)
+        st = os.stat(robo.ARQUIVO_MAPA)
+        chave = (robo.ARQUIVO_MAPA, st.st_mtime_ns, st.st_size)  # o caminho: trocar de tribunal troca o mapa
     except OSError:
         return jsonify({})
     if _mapa_cache["chave"] != chave:
-        with open(mapear_pje.ARQUIVO, "rb") as f:
+        with open(robo.ARQUIVO_MAPA, "rb") as f:
             bruto = f.read()
         _mapa_cache.update(chave=chave, bruto=bruto, gzip=gzip.compress(bruto, 6),
                            etag='"' + hashlib.sha1(bruto).hexdigest()[:16] + '"')
@@ -442,10 +527,12 @@ def ler_mapa():
 def clientes():
     """Pastas de clientes, cada uma conferida por preparar() (sem abrir o PJe)."""
     # ponytail: confere todas a cada pedido (lê os PDFs); com centenas de pastas, guardar por data de modificação
+    if not raiz():
+        return jsonify(clientes=[], raiz="", aviso=f"Escolha em Ajustes a pasta de clientes do {robo.TRIBUNAL['sigla']}.")
     lista = []
     for pasta in robo.pastas_de_clientes(raiz()):
         item = {"nome": os.path.basename(pasta), "situacao": "pronto", "problema": "", "anexos": None,
-                "ia": robo.estado_ia(pasta) if robo.IA else None}
+                "ia": robo.estado_ia(pasta) if ia_ligada() else None}
         try:  # para a lista: "Ação de Cobrança · 3 anexos"
             item["anexos"] = len(robo.arquivos_da_pasta(pasta)[2])
         except SystemExit:
@@ -460,23 +547,51 @@ def clientes():
     return jsonify(clientes=lista, raiz=raiz())
 
 
-def campos_para_corrigir(valores):
-    """Cada campo com o valor do .docx, da inicial e a correção, e se falta ou se .docx e inicial divergem."""
+REU_EXTRA = re.compile(r"entidade ([2-9]|\d\d+)")  # nome do réu 2, 3...
+
+
+def campos_da_ficha(valores):
+    """CAMPOS e, no TRF1, o Juízo 100% digital e os réus 2, 3... (todo `entidade N` que aparece em `valores`, mesmo
+    vazio: réu tirado ainda pode ser visto e posto de volta)."""
+    campos = list(CAMPOS)
+    if robo.TRIBUNAL["juizo_digital"]:
+        campos.append(("juízo 100% digital", "Juízo 100% digital"))
+    if robo.TRIBUNAL["varios_reus"]:
+        for n in sorted(int(c.split()[1]) for c in valores if REU_EXTRA.fullmatch(c)):
+            c_pessoa, c_nome, c_doc = robo.chaves_do_reu(n)
+            campos += [(c_nome, f"Réu {n}: nome"), (c_doc, f"Réu {n}: CPF/CNPJ"), (c_pessoa, f"Réu {n}: tipo de pessoa")]
+    return campos
+
+
+def campos_para_corrigir(valores, tirados=()):
+    """Cada campo com o valor do .docx, da inicial e a correção, e se falta ou se .docx e inicial divergem.
+    `tirados`: campos corrigidos para vazio (réu tirado na ficha): o valor atual é vazio, mesmo com nome na inicial."""
     lista = []
-    for chave, nome in CAMPOS:
+    for chave, nome in campos_da_ficha(valores):
         docx_v, inicial_v, corrigido = valores.get(chave, ("", "", ""))
         diverge = bool(docx_v and inicial_v and robo.comparavel(chave, docx_v) != robo.comparavel(chave, inicial_v))
-        atual = corrigido or docx_v or inicial_v
+        atual = "" if chave in tirados else corrigido or docx_v or inicial_v
         lista.append({"chave": chave, "nome": nome, "docx": docx_v, "inicial": inicial_v, "corrigido": corrigido,
-                      "atual": atual, "diverge": diverge, "falta": chave in robo.CAMPOS_OBRIGATORIOS and not atual})
+                      "tirado": chave in tirados, "atual": atual, "diverge": diverge, "falta": chave in robo.CAMPOS_OBRIGATORIOS and not atual})
     return lista
+
+
+def campos_da_pasta(pasta, form=()):
+    """campos_para_corrigir da pasta, sabendo quais réus foram tirados (correção salva como vazia).
+    `form`: o que a ficha mandou; o réu acrescentado nela (entidade 3...) ainda não existe na pasta."""
+    tirados = {c for c, v in robo.ler_correcoes(pasta).items() if REU_EXTRA.fullmatch(c) and v == ""}
+    valores = dict(robo.valores_para_corrigir(pasta))
+    for c in form:
+        if REU_EXTRA.fullmatch(c):
+            valores.setdefault(c, ("", "", ""))
+    return campos_para_corrigir(valores, tirados)
 
 
 @app.get("/api/clientes/<path:nome>")
 def cliente(nome):
     pasta = pasta_do_cliente(nome)
     try:
-        campos = campos_para_corrigir(robo.valores_para_corrigir(pasta))
+        campos = campos_da_pasta(pasta)
     except SystemExit as e:
         return jsonify(problema=str(e), campos=[], dados=None, motivos={})
     try:
@@ -512,7 +627,7 @@ def texto_da_peticao(nome):
 
 def leitura_para_a_ficha(pasta):
     """O que a IA fez nesta petição (estado, campos que preencheu, tempo ou motivo da falha)."""
-    if not robo.IA:
+    if not ia_ligada():
         return None
     inicial = robo.arquivos_da_pasta(pasta)[1]
     registro = robo.leitura_ia(inicial) or {}
@@ -524,32 +639,45 @@ def leitura_para_a_ficha(pasta):
 def corrigir(nome):
     """Grava os campos alterados, os que tinham problema (o usuário confirmou) e os já corrigidos antes.
     Mesmas regras do Corrigir dados da janela antiga."""
-    pasta = pasta_do_cliente(nome)
     form = request.get_json()
+    conferir_tribunal(form)
+    pasta = pasta_do_cliente(nome)
     novas, erros = {}, []
-    for campo in campos_para_corrigir(robo.valores_para_corrigir(pasta)):
+    campos = campos_da_pasta(pasta, form)
+    nomes = {c["chave"]: c["nome"] for c in campos}
+    do_form = {c: str(form.get(c, "")).strip() for c in nomes}
+    sem_nome = [k for k, v in do_form.items() if REU_EXTRA.fullmatch(k) and not v]  # réu 2, 3... tirado na ficha
+    tirados = {c for k in sem_nome for c in robo.chaves_do_reu(int(k.split()[1]))}  # o resto dele não conta
+    novas.update({k: "" for k in sem_nome})  # grava a retirada: senão o réu volta da inicial
+    antigas = robo.ler_correcoes(pasta)  # o que já tinha sido corrigido no réu tirado fica guardado: repor traz de volta
+    novas.update({c: antigas[c] for c in tirados - set(sem_nome) if antigas.get(c)})
+    for campo in campos:
         chave = campo["chave"]
-        valor = str(form.get(chave, "")).strip()
-        if chave in ("cpf", "cnpj"):
+        if chave in tirados:
+            continue
+        valor = do_form[chave]
+        if chave == "cpf" or re.fullmatch(r"cnpj( \d+)?", chave):
             valor = robo.formatar_documento(valor)
         elif chave == "valor da causa":
             valor = robo.formatar_valor(valor)
         problema = (campo["diverge"] or campo["falta"]) and not campo["corrigido"]
-        if valor and (campo["corrigido"] or problema or valor != (campo["docx"] or campo["inicial"])):
-            novas[chave] = valor
+        if valor and (campo["corrigido"] or campo["tirado"] or problema or valor != (campo["docx"] or campo["inicial"])):
+            novas[chave] = valor  # (tirado: réu posto de volta, mesmo com o nome da inicial)
         erro = robo.erro_no_valor(chave, valor) if valor else ("obrigatório" if chave in robo.CAMPOS_OBRIGATORIOS else "")
         if erro:
-            erros.append(f"{NOMES[chave]}: {erro}")
-    for _, _, c_pessoa, c_nome, c_doc in robo.POLOS.values():  # o documento combina com o tipo de pessoa?
-        pessoa, nome_parte, doc = (str(form.get(c, "")).strip() for c in (c_pessoa, c_nome, c_doc))
-        if pessoa in robo.PESSOAS and not any(e.startswith(NOMES[c_doc]) for e in erros):
+            erros.append(f"{nomes[chave]}: {erro}")
+    for c_pessoa, c_nome, c_doc in robo.pessoas_do_processo(do_form):  # o documento combina com o tipo de pessoa?
+        pessoa, nome_parte, doc = do_form[c_pessoa], do_form[c_nome], do_form[c_doc]
+        if pessoa in robo.PESSOAS and not any(e.startswith(nomes[c_doc]) for e in erros):
             doc = doc or (robo.CNPJ_CONHECIDO.get(nome_parte.upper(), "") if pessoa == "ÓRGÃO PÚBLICO" else "")
+            if robo.TRIBUNAL["varios_reus"] and pessoa == "ÓRGÃO PÚBLICO" and robo.orgao_publico(nome_parte):
+                continue  # o PJe acha o órgão pelo nome: não pede CNPJ
             if erro := robo.erro_documento(pessoa, doc):
-                erros.append(f"{NOMES[c_doc]}: {erro}")
+                erros.append(f"{nomes[c_doc]}: {erro}")
     if erros:
         abort(400, "Confira: " + "; ".join(erros))
     robo.salvar_correcoes(pasta, novas)
-    mudados = [c for c in form.get("_mudados", []) if c in NOMES]  # a página diz o que foi mexido
+    mudados = [c for c in form.get("_mudados", []) if c in nomes]  # a página diz o que foi mexido
     if mudados:
         robo.anotar("correcao", cliente=nome, campos=mudados)
     return jsonify(ok=True)
@@ -667,6 +795,7 @@ def restaurar_cliente(nome):
 
 @app.post("/api/cadastrar")
 def iniciar():
+    conferir_tribunal(request.get_json())
     nomes = [os.path.basename(pasta_do_cliente(n)) for n in request.get_json().get("clientes", [])]
     if not nomes:
         abort(400, "Marque pelo menos um cliente pronto.")
@@ -700,7 +829,7 @@ def testar_login():
 @app.post("/api/testar-login")
 def iniciar_teste_login():
     config = robo.ler_config()
-    if not (config.get("cpf") and config.get("senha")):
+    if not robo.LOGIN_CERTIFICADO and not (config.get("cpf") and config.get("senha")):
         abort(400, "Salve o CPF e a senha do PJe antes de testar.")
     if estado["tarefa"]:
         abort(409, "O robô já está trabalhando. Espere terminar ou clique em Parar.")
@@ -868,7 +997,10 @@ def relatorio(eventos, periodo, hoje):
 
 @app.get("/api/relatorio")
 def ver_relatorio():
-    return jsonify(relatorio(ler_historico(), request.args.get("periodo", "mes"), datetime.date.today()))
+    eventos = ler_historico()
+    if not robo.SERVIDOR:  # linhas antigas não têm "tribunal": eram do TJMT
+        eventos = [e for e in eventos if e.get("tribunal", "TJMT") == robo.TRIBUNAL["sigla"]]
+    return jsonify(relatorio(eventos, request.args.get("periodo", "mes"), datetime.date.today()))
 
 
 @app.get("/api/foto/<nome>")

@@ -1,13 +1,15 @@
 # Autus: estado do projeto
 
-Atualizado em 10/11/2026. Este documento resume o que o Autus é, como está montado, tudo o que foi feito até
+Atualizado em 21/12/2026. Este documento resume o que o Autus é, como está montado, tudo o que foi feito até
 agora e o que ainda falta. O `LEIA-ME.txt` explica cada arquivo; aqui está a visão do todo.
 
 ---
 
 ## 1. O que é o Autus
 
-O Autus cadastra processos no **PJe do TJMT** para escritórios de advocacia. O escritório envia a pasta de cada
+O Autus cadastra processos no PJe do **TJMT e do TRF1** (este só no computador do escritório, porque o login é
+pelo certificado digital) para escritórios de advocacia. Uma chave **TJMT | TRF** no topo da tela Cadastro escolhe o
+tribunal; cada um tem a própria pasta de clientes e as próprias regras. O escritório envia a pasta de cada
 cliente (petição inicial, anexos e, se quiser, uma ficha `.docx`). Um robô lê a inicial, identifica matéria,
 jurisdição, competência, classe, assunto e partes, entra no PJe com o login do escritório e deixa o processo pronto
 como **rascunho**. O robô **nunca assina nem protocola**: quem faz isso é o advogado, depois de conferir.
@@ -39,7 +41,8 @@ cliente (navegador) ──► https://autus.web.app   (página, no Firebase Host
 | Página | `sistema/web/index.html`, publicada no Firebase Hosting pelo `servidor/publicar_pagina.py` | Toda a tela: entrar, início, cadastro, ajustes, relatório, administrador. Fala com o servidor por trás. |
 | Porteiro | `servidor/porteiro.py` | Login (Firebase e Google), chave de sessão, pedidos de acesso, painel do administrador, repasse para o robô de cada escritório. |
 | Robô | `sistema/app_web.py` + `sistema/novo_processo.py` | Um processo por escritório. Lê as pastas, conversa com a página e dirige o Chrome no PJe (Playwright). |
-| Leitura do PJe | `sistema/mapear_pje.py` → `sistema/mapa_pje.json` | As opções reais da tela Novo processo do TJMT (matéria > jurisdição > competência > classe...). |
+| Leitura do PJe | `sistema/mapear_pje.py` → `sistema/mapa_pje.json` e `sistema/mapa_pje_trf1.json` | As opções reais da tela Novo processo de cada tribunal (matéria > jurisdição > competência > classe...). |
+| Tribunais | `sistema/tribunais.py` | O que muda de um PJe para o outro: endereço, login, tipos da parte, vários réus, Juízo 100% digital, órgãos públicos, tipos de anexo. |
 | Máquina | Google Compute Engine, `robo-pje` (e2-medium, `southamerica-east1-a`) | Ubuntu 24.04. Caddy, porteiro, um `robo@<id>` por escritório, limpeza diária. |
 | Comando protegido | `servidor/ligar_escritorio.sh` → `/usr/local/sbin/autus-ligar-escritorio` | A única parte que precisa de root: liga o robô de um escritório novo. O porteiro só pode rodar esse comando (sudo). |
 
@@ -112,6 +115,19 @@ com janela, em `http://127.0.0.1:8765`. Os dados ficam em `dados_do_escritorio/`
 - **Política de Privacidade** (`/privacidade`) e **Termos de Serviço** (`/termos`), exigidos pelo Google, com links
   na tela de entrar (`b4871f3`).
 
+### TJMT ou TRF1 (18/12 a 21/12)
+- **Chave TJMT | TRF** na tela Cadastro, com pasta de clientes e regras separadas por tribunal (`sistema/tribunais.py`).
+- **No TRF1:** login pelo certificado digital (PJeOffice), AUTOR e REU, Juízo 100% digital, **vários réus** na ficha,
+  órgão público pesquisado pelo nome (o INSS pela unidade do CNPJ, passando as páginas do resultado), vários
+  assuntos na ordem do PJe (o complementar depois), "Usar no processo" do endereço marcado, anexos como
+  "Documento Comprobatório".
+- **Testado no PJe do TRF1 de verdade** com clientes reais: rascunho completo, com autor, empresa ré
+  (vinculada sozinha: CNPJ, razão social, endereço) e INSS.
+- Valem para os dois tribunais: o robô recusa sozinho qualquer pergunta de excluir; pausa quando o rascunho tem mais
+  documentos que a pasta; pausa com aviso quando o PJe não conhece o CEP da inicial ("Termo não encontrado").
+- No TRF1, o endereço de cada parte é o da inicial (a linha com o CEP dela; se o PJe não tem, o robô cadastra).
+- O TJMT foi conferido com 15 fichas e listas reais: saem iguais às de antes da mudança.
+
 ### No ar e no Google Cloud
 - Servidor na versão `e230054`. Os commits `53487e2` e `b4871f3` (login com o Google e páginas legais) estão no
   GitHub, mas **ainda não foram publicados** no servidor.
@@ -161,24 +177,27 @@ O `test_novo_processo.py` precisa da biblioteca `google-cloud-secret-manager` in
 4. **Cancelar a verificação de domínio** em andamento no Firebase (Authentication > Modelos): sem domínio próprio
    ela nunca conclui.
 
+5. **TRF1:** a lista de jurisdições só tem as de Mato Grosso; falta ler as dos outros estados (Ajustes > Ler do PJe,
+   cerca de 1h30). O endereço do réu lido da inicial ainda não aparece na ficha (não dá para corrigir por lá).
+
 ### Testes com o PJe de verdade
-5. **Um cadastro completo com o Playwright:** ainda não rodaram de verdade as etapas de clicar em Incluir, vincular
+6. **Um cadastro completo com o Playwright:** ainda não rodaram de verdade as etapas de clicar em Incluir, vincular
    parte (pessoa física e órgão público), endereço e raça/cor, Características (justiça gratuita, liminar, valor,
    segredo, prioridade) e subir a inicial e os anexos. Quando passar, apagar o arquivo
    `!! MUDANDO AGORA - troca para Playwright.txt`.
-6. **Caminho "não sei" do código de 6 números** no assistente (o robô configura pelo link do e-mail do PJe).
-7. **Criar um escritório pela página** e **entrar num escritório como administrador** com um robô real.
+7. **Caminho "não sei" do código de 6 números** no assistente (o robô configura pelo link do e-mail do PJe).
+8. **Criar um escritório pela página** e **entrar num escritório como administrador** com um robô real.
 
 ### Para o produto comercial
-8. **Domínio próprio** (ex.: `autus.com.br`, cerca de R$ 40 por ano). Com ele:
+9. **Domínio próprio** (ex.: `autus.com.br`, cerca de R$ 40 por ano). Com ele:
    - o endereço com números (sslip.io, serviço gratuito de terceiros) sai do caminho;
    - o Autus passa a mandar os próprios e-mails de criar senha, com o visual dele e o link para
      `autus.web.app/nova-senha` (o Firebase gera o código e o Autus envia), contornando o bloqueio dos modelos;
    - remetente próprio (`noreply@seudominio`).
-9. **Aviso de queda:** verificação automática de `/saude` a cada 5 minutos com alerta por e-mail (Cloud Monitoring).
-10. **Verificação em 2 etapas para o administrador** (o usuário escolheu deixar para depois).
-11. **Aviso ao administrador quando chegar um pedido de acesso** (hoje só aparece no painel).
-12. **Capacidade:** a e2-medium aguenta 2 ou 3 escritórios cadastrando ao mesmo tempo. Com mais clientes, trocar o
+10. **Aviso de queda:** verificação automática de `/saude` a cada 5 minutos com alerta por e-mail (Cloud Monitoring).
+11. **Verificação em 2 etapas para o administrador** (o usuário escolheu deixar para depois).
+12. **Aviso ao administrador quando chegar um pedido de acesso** (hoje só aparece no painel).
+13. **Capacidade:** a e2-medium aguenta 2 ou 3 escritórios cadastrando ao mesmo tempo. Com mais clientes, trocar o
     tipo da máquina (poucos minutos fora do ar).
-13. **Contrato com os escritórios** prevendo que o suporte técnico acessa os registros de erro (nomes de clientes e
+14. **Contrato com os escritórios** prevendo que o suporte técnico acessa os registros de erro (nomes de clientes e
     telas do PJe), como diz a Política de Privacidade.

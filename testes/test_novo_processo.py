@@ -1,6 +1,9 @@
 """Testes sem PJe. Rodar: python test_novo_processo.py"""
+import contextlib
+import copy
 import json
 import os
+import re
 import tempfile
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sistema"))  # o código
@@ -149,6 +152,14 @@ def test_valores_para_corrigir():
     assert valores["cnpj"] == ("", "", "")
 
 
+def test_tjmt_sugestao_do_tipo_de_pessoa_nao_usa_a_correcao():
+    """Como era antes da chave: a coluna "inicial" do tipo de pessoa vem só do .docx e da inicial."""
+    pasta = pasta_de_cliente(OBRIGATORIOS | {"entidade": "BANCO X"})
+    robo.salvar_correcoes(pasta, {"cnpj": "11.222.333/0001-81"})
+    with mock.patch.object(robo, "dados_da_inicial", lambda c: {}):  # inicial sem documentos
+        assert robo.valores_para_corrigir(pasta)["pessoa passivo"] == ("", "", "")
+
+
 # ---------- inicial sem .docx e documento x tipo de pessoa ----------
 
 TEXTO_INICIAL = ("EXCELENTÍSSIMO SENHOR DOUTOR JUIZ DE DIREITO DA VARA ESPECIALIZADA DA FAZENDA PÚBLICA DA COMARCA DE "
@@ -167,6 +178,17 @@ def test_cnpj_do_reu_vem_da_peca_e_o_conhecido_so_quando_ela_nao_traz():
         with mock.patch.object(robo, "CNPJ_SEMPRE", {"ESTADO DE MATO GROSSO"}):  # Ajustes: "Sempre"
             d, motivos = robo.identificar(com_cnpj, "X.pdf")
             assert d["cnpj"] is None and "usar sempre" in motivos["cnpj"]
+
+
+def test_padrao_marcado_sempre_vale_mais_que_a_inicial():
+    padrao = {"jurisdição": "CUIABÁ CÍVEL", "matéria": "DIREITO CIVIL", "assunto principal": "1 - Outro"}
+    with mock.patch.object(robo, "PADRAO", padrao):
+        d, _ = robo.identificar(TEXTO_INICIAL, "X.pdf")  # sem marcar: a inicial e o dicionário valem mais
+        assert d["matéria"] == "DIREITO PROCESSUAL CIVIL E DO TRABALHO" and d["assunto principal"].startswith("9517")
+        with mock.patch.object(robo, "PADRAO_SEMPRE", {"matéria", "assunto principal"}):  # Ajustes: "Usar este"
+            d, motivos = robo.identificar(TEXTO_INICIAL, "X.pdf")
+            assert d["matéria"] == "DIREITO CIVIL" and d["assunto principal"] == "1 - Outro"
+            assert "usar sempre" in motivos["matéria"] and "usar sempre" not in motivos.get("jurisdição", "")
 
 
 def test_mesma_pessoa_com_sobrenome_a_mais_ou_a_menos():
@@ -266,7 +288,7 @@ def test_pasta_sem_docx_funciona_so_com_a_inicial():
 
 def test_personalizacao_do_escritorio():
     """escritorio.json (gravado pela interface web) troca dicionário, padrão, prefixo/tipo dos anexos e rótulos do .docx."""
-    nomes = ("DICIONARIO", "PADRAO", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
+    nomes = ("DICIONARIO", "PADRAO", "PADRAO_SEMPRE", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ASSINAR", "LOGIN_CERTIFICADO", "RACA_PADRAO", "PAUSA_SEGUNDOS", "PREFIXO_ANEXO", "TIPOS_ANEXO", "ROTULOS_DOCX")
     antes = {n: getattr(robo, n) for n in nomes}
     pasta = tempfile.mkdtemp()
     arquivo = os.path.join(pasta, "escritorio.json")
@@ -447,9 +469,10 @@ def test_parte_orgao_publico_pelo_cnpj():
     assert acoes[-1] == ("vincular", "input[id$=':btnInserirOrgPub']", "gridPartesPoloPassivoList", "03.507.415/0001-44")
 
 
-def rodar_assinatura(depois_do_clique):
-    """assinar() com o PJe trocado: depois do clique, a página fica como `depois_do_clique` diz
-    ('sumiu': o botão some; 'sem PJeOffice': o PJe mostra a janela do PJeOffice indisponível)."""
+def rodar_assinatura(depois_do_clique, no_rascunho=20):
+    """assinar() de 20 documentos com o PJe trocado: depois do clique, a página fica como `depois_do_clique` diz
+    ('sumiu': o botão some; 'sem PJeOffice': o PJe mostra a janela do PJeOffice indisponível).
+    `no_rascunho` = quantos documentos o PJe mostra na aba Protocolar inicial."""
     clicou = []
     botao, janela = mock.Mock(), mock.Mock()
     botao.is_visible.return_value = janela.is_visible.return_value = True
@@ -462,10 +485,11 @@ def rodar_assinatura(depois_do_clique):
     d = mock.Mock(query_selector=achar)
     with mock.patch.multiple(robo, assinar_liberado=lambda d: True, clicar=lambda d, s: clicou.append(s),
                              valor=lambda e: "Assinar documento(s)", aguardar=lambda d: None,
+                             documentos_no_rascunho=lambda d: no_rascunho,
                              guardar_tela=lambda *a: None, log=lambda *a: None), \
          mock.patch.object(robo.time, "sleep", lambda s: None):
         try:
-            robo.assinar(d, cliente="Fulana")
+            robo.assinar(d, 20, cliente="Fulana")
             return clicou, None
         except robo.Problema as e:
             return clicou, e
@@ -473,9 +497,16 @@ def rodar_assinatura(depois_do_clique):
 
 def test_assinar_clica_e_espera_o_pjeoffice():
     clicou, problema = rodar_assinatura("sumiu")
-    assert clicou == ["#btn-assinador"] and problema is None
+    assert clicou == ["[id='novoAnexo_lbl']", "#btn-assinador"] and problema is None
     clicou, problema = rodar_assinatura("sem PJeOffice")
-    assert clicou == ["#btn-assinador"] and "PJeOffice não está aberto" in str(problema)
+    assert clicou[-1] == "#btn-assinador" and "PJeOffice não está aberto" in str(problema)
+
+
+def test_nao_assina_se_falta_documento_no_rascunho():
+    # caso Flanca: subiu até o DOC 15 (16 de 20), a etapa 6 foi "continuada" e o robô assinou assim mesmo
+    clicou, problema = rodar_assinatura("sumiu", no_rascunho=16)
+    assert "#btn-assinador" not in clicou
+    assert "16 de 20" in str(problema)
 
 
 def test_assinatura_so_entra_nas_etapas_quando_ligada():
@@ -490,10 +521,11 @@ def test_parte_ministerio_publico():
     assert problema is None and acoes[-1][:2] == ("vincular", "input[id$=':btnInserirOrgPub2']")
 
 
-def test_parte_juridica_e_ente_pausam_depois_de_pesquisar():
-    acoes, problema = rodar_parte("JURÍDICA", "BANCO AGIBANK S.A", "10.664.513/0001-50")
-    assert ("digitar", "input[id$=':preCadastroPessoaFisica_nrCPJ']", "10664513000150") in acoes
-    assert problema and "Continuar" in str(problema)
+def test_parte_juridica_vai_pelo_cnpj_e_ente_pausa_depois_de_pesquisar():
+    chamadas = []
+    with mock.patch.object(robo, "pessoa_juridica", lambda d, nome, cnpj, grid, endereco: chamadas.append((nome, cnpj))):
+        acoes, problema = rodar_parte("JURÍDICA", "EMPRESA INVENTADA LTDA", "11.222.333/0001-81")
+    assert chamadas == [("EMPRESA INVENTADA LTDA", "11222333000181")] and problema is None
     acoes, problema = rodar_parte("ENTE OU AUTORIDADE", "SECRETARIA DE SAÚDE")
     assert ("clicar", "input[id$=':btnPesquisarEnte']") in acoes and problema
 
@@ -676,9 +708,69 @@ def test_pessoa_fisica_segue_quando_o_pje_pula_para_o_2o_passo_e_para_no_aviso()
     assert isinstance(tentar((2, "TATIANE ALCANTARA")), Passou)
     assert not any("btnConfirmarCadastro" in s for s in clicados)  # no 2º passo não tem o Confirmar
     erro = tentar((0, "... Funcionalidade permitida apenas para usuários com certificado digital."))
-    assert type(erro) is robo.Problema and "018.422.791-73" in str(erro) and "à mão" in str(erro)
+    assert type(erro) is robo.Problema and "018.422.791-73" in str(erro) and "Certificado digital" in str(erro)
     outro = tentar((0, "CPF inválido."))
-    assert type(outro) is robo.Problema and "CPF inválido." in str(outro) and "à mão" not in str(outro)
+    assert type(outro) is robo.Problema and "CPF inválido." in str(outro) and "Certificado digital" not in str(outro)
+    with mock.patch.object(robo, "LOGIN_CERTIFICADO", True):  # já entra com certificado: não manda trocar
+        erro = tentar((0, "... Funcionalidade permitida apenas para usuários com certificado digital."))
+        assert "Certificado digital" not in str(erro)
+
+
+class LoginComCertificado:
+    """Tela de login do PJe de mentira: o botão CERTIFICADO DIGITAL faz o que ao_clicar mandar (entrar ou dar alerta)."""
+    def __init__(self, ao_clicar, logado=False):
+        self.ao_clicar, self.logado, self.idas, self.url, self.codigo = ao_clicar, logado, [], "https://pje.tjmt.jus.br/pje/Painel/painel_usuario/advogado.seam", False
+
+    def goto(self, url):
+        self.idas.append(url)
+
+    def query_selector(self, seletor):
+        if seletor == "#kc-pje-office":
+            return None if self.logado else object()
+        if seletor == "#otp":
+            return object() if self.codigo else None
+        return object() if self.logado and ("logout" in seletor or "tabConsulta" in seletor) else None
+
+    def query_selector_all(self, seletor):
+        return []
+
+
+def test_login_com_certificado():
+    def entrar(tela, entrou_antes=False):
+        saidas = []
+
+        def sair(d):
+            saidas.append(1)
+            d.logado = False
+        def codigo(d, config):
+            d.codigo, d.logado = False, True
+        with mock.patch.multiple(robo, LOGIN_CERTIFICADO=True, entrou_com_certificado=entrou_antes, sair_do_pje=sair,
+                                 digitar_codigo=codigo,
+                                 clicar=lambda d, s: d.ao_clicar(d), ler_config=lambda: {}, ESPERA_CERTIFICADO=1):
+            try:
+                robo.entrar(tela)
+                return "entrou", robo.entrou_com_certificado, saidas
+            except SystemExit as e:
+                return str(e), robo.entrou_com_certificado, saidas
+
+    def entra(d):
+        d.logado = True
+    # sem CPF nem senha guardados: entra pelo PJeOffice
+    assert entrar(LoginComCertificado(entra)) == ("entrou", True, [])
+    # depois do certificado o PJe pede o código de 6 números: o robô digita e entra
+    def pede_codigo(d):
+        d.codigo = True
+    assert entrar(LoginComCertificado(pede_codigo)) == ("entrou", True, [])
+    # PJeOffice fechado: a página só dá um alerta
+    msg, _, _ = entrar(LoginComCertificado(lambda d: robo.alertas.append("Não foi possível encontrar o PJe Office.")))
+    assert "PJeOffice não está aberto" in msg and "CPF, senha e código" in msg
+    msg, _, _ = entrar(LoginComCertificado(lambda d: None))  # PJeOffice esperando alguém na janela dele
+    assert "não respondeu" in msg
+    # sessão aberta com senha (não busca CPF novo na Receita): sai e entra com o certificado
+    assert entrar(LoginComCertificado(entra, logado=True)) == ("entrou", True, [1])
+    # sessão já feita com o certificado: segue sem sair nem abrir o login
+    tela = LoginComCertificado(entra, logado=True)
+    assert entrar(tela, entrou_antes=True) == ("entrou", True, []) and tela.idas == []
 
 
 def test_raca_ocultada_pelo_pje_nao_trava_o_vinculo():
@@ -984,6 +1076,30 @@ def test_documentos_parciais_continua_de_onde_parou():
     assert enviados[0] == (4, "DOC 05].pdf", 3) and enviados[-1] == (14, "DOC 15].pdf", 13) and len(enviados) == 11
 
 
+def test_rascunho_reaberto_em_editor_de_texto_volta_para_arquivo_pdf():
+    # TRF1: reaberto, o rascunho mostra "Editor de texto"; o ADICIONAR dos anexos só aparece em "Arquivo PDF"
+    estado = {"pdf": False}
+    radio = mock.Mock(is_checked=lambda: estado["pdf"], click=lambda: estado.update(pdf=True))
+    pagina = mock.Mock(query_selector=lambda s: radio if s == "[id='raTipoDocPrincipal:0']" else None,
+                       query_selector_all=lambda s: ([mock.Mock()] if estado["pdf"] else []) if s == "input.dz-hidden-input"
+                       else [mock.Mock()] if s == ".dz-preview" else [])
+    enviados, contagem = [], iter([2, 3])
+    with mock.patch.multiple(robo, documentos_no_rascunho=lambda d: next(contagem), clicar=lambda d, s: None,
+                             aguardar=lambda d: None, visivel=lambda d, s: mock.Mock(evaluate=lambda js: "Assinar documento(s)"),
+                             adicionar_anexo=lambda d, i, a, linha: enviados.append(a), saida=lambda linha: None):
+        robo.documentos(pagina, "inicial.pdf", ["DOC 01].pdf", "DOC 02].pdf"], refazendo=True)
+    assert estado["pdf"] and enviados == ["DOC 02].pdf"]
+
+
+def test_cep_que_o_pje_nao_conhece_nao_e_sugestao():
+    linha = lambda texto: mock.Mock(is_visible=lambda: True, inner_text=lambda: texto)
+    pagina = lambda *textos: mock.Mock(query_selector_all=lambda s: [linha(t) for t in textos])
+    with mock.patch.object(robo, "esperar_ate", lambda condicao, *a: condicao() or (_ for _ in ()).throw(robo.TempoEsgotado("x"))):
+        assert robo.sugestao_do_cep(pagina("Termo não encontrado")) is None  # TRF1, 18/12/2026: CEP que não existe
+        assert robo.sugestao_do_cep(pagina()) is None
+        assert robo.sugestao_do_cep(pagina("", "78205-515 Rua X, Cáceres")).inner_text().startswith("78205")
+
+
 def test_documentos_parciais_pausa():
     def na_hora(condicao, *a, **k):  # sem esperar 30 s: a aba não tem onde anexar
         return condicao() or (_ for _ in ()).throw(TimeoutException("não apareceu"))
@@ -1152,6 +1268,649 @@ def test_ler_com_ia_manda_o_pdf_para_o_gemini():
             assert False
         except SystemExit:
             pass
+
+
+def test_usar_tribunal_troca_enderecos_e_mapa():
+    try:
+        robo.usar_tribunal("TRF1")
+        assert robo.TRIBUNAL["sigla"] == "TRF1" and robo.URL_NOVO_PROCESSO.startswith("https://pje1g.trf1.jus.br/pje/")
+        assert robo.URL_RASCUNHO.format(5).endswith("idProcesso=5") and robo.ARQUIVO_MAPA.endswith("mapa_pje_trf1.json")
+        robo.usar_tribunal("TJMT")
+        assert robo.URL_NOVO_PROCESSO == "https://pje.tjmt.jus.br/pje/Processo/cadastrar.seam?newInstance=true"
+        assert robo.ARQUIVO_MAPA == os.path.join(robo.SISTEMA, "mapa_pje.json")
+    finally:
+        robo.usar_tribunal("TJMT")
+
+
+def test_sessao_do_outro_tribunal_nao_vale_e_trf1_entra_com_certificado():
+    pagina = mock.Mock(url="https://pje.tjmt.jus.br/pje/Painel/painel_usuario/advogado.seam")
+    usados = []
+    with mock.patch.multiple(robo, logado=lambda d: True, com_certificado=lambda d: usados.append("certificado"),
+                             com_senha=lambda d: usados.append("senha"), sair_do_pje=lambda d: usados.append("sair"),
+                             esperar_ate=lambda *a, **k: True, saida=lambda l: None, LOGIN_CERTIFICADO=False):
+        try:
+            robo.usar_tribunal("TRF1")
+            robo.entrar(pagina)
+        finally:
+            robo.usar_tribunal("TJMT")
+    assert usados == ["certificado"]  # não sai do TJMT nem aproveita a sessão dele
+
+
+def _entrar_em(url_da_pagina, tribunal, entrou_com_certificado):
+    """Roda entrar() com a página em url_da_pagina e o robô no tribunal; devolve o que foi usado para entrar."""
+    pagina, usados = mock.Mock(url=url_da_pagina), []
+    with mock.patch.multiple(robo, logado=lambda d: True, com_certificado=lambda d: usados.append("certificado"),
+                             com_senha=lambda d: usados.append("senha"), sair_do_pje=lambda d: usados.append("sair"),
+                             esperar_ate=lambda *a, **k: True, saida=lambda l: None, LOGIN_CERTIFICADO=False,
+                             entrou_com_certificado=entrou_com_certificado):
+        try:
+            robo.usar_tribunal(tribunal)
+            robo.entrar(pagina)
+        finally:
+            robo.usar_tribunal("TJMT")
+    return usados
+
+
+def test_sessao_do_trf1_nao_vale_no_tjmt():
+    assert _entrar_em("https://pje1g.trf1.jus.br/pje/Painel/painel_usuario/advogado.seam", "TJMT", False) == ["senha"]
+
+
+def test_sessao_do_trf1_vale_no_trf1_com_certificado():
+    assert _entrar_em("https://pje1g.trf1.jus.br/pje/Painel/painel_usuario/advogado.seam", "TRF1", True) == []
+
+
+def test_historico_anota_o_tribunal():
+    robo.anotar("teste", cliente="x")
+    with open(robo.ARQUIVO_HISTORICO, encoding="utf-8") as f:
+        assert json.loads(f.readlines()[-1])["tribunal"] == "TJMT"
+
+
+def test_tribunal_desconhecido_da_erro():
+    try:
+        robo.usar_tribunal("XXXX")
+        assert False
+    except ValueError:
+        pass
+
+
+REGRAS_DO_ESCRITORIO = ("DICIONARIO", "PADRAO", "PADRAO_SEMPRE", "CNPJ_CONHECIDO", "CNPJ_SEMPRE", "ORGAOS_PUBLICOS")
+
+
+@contextlib.contextmanager
+def guardando_regras():
+    """Devolve ao robô as regras (e o tribunal) que ele tinha, para o teste não vazar estado nos outros."""
+    antes = {n: copy.deepcopy(getattr(robo, n)) for n in REGRAS_DO_ESCRITORIO if hasattr(robo, n)}
+    try:
+        yield
+    finally:
+        robo.usar_tribunal("TJMT")
+        for n, v in antes.items():
+            setattr(robo, n, v)
+
+
+def test_regras_do_trf1_separadas_das_do_tjmt():
+    tmp = tempfile.mkdtemp()
+    arq = os.path.join(tmp, "escritorio.json")
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump({"padrao": {"jurisdição": "CUIABÁ CÍVEL"}, "partes_conhecidas": {"ESTADO DE MATO GROSSO": "03507415000144"},
+                   "tribunais": {"TRF1": {"padrao": {"matéria": "DIREITO PREVIDENCIÁRIO"}}}}, f)
+    with guardando_regras(), mock.patch.object(robo, "ARQUIVO_ESCRITORIO", arq):
+        robo.usar_tribunal("TRF1")
+        assert robo.PADRAO == {"matéria": "DIREITO PREVIDENCIÁRIO"} and robo.CNPJ_CONHECIDO == {} and robo.DICIONARIO == []
+        assert robo.ORGAOS_PUBLICOS["INSS"] == "INSTITUTO NACIONAL DO SEGURO SOCIAL"  # vem pronto
+        assert robo.orgao_publico("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]") == "INSTITUTO NACIONAL DO SEGURO SOCIAL"
+        assert robo.orgao_publico("ASSOCIAÇÃO EXEMPLO [AEA]") is None
+        assert robo.identificar_pessoa("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]", "29979036044270") == "ÓRGÃO PÚBLICO"
+        robo.usar_tribunal("TJMT")
+        assert robo.PADRAO == {"jurisdição": "CUIABÁ CÍVEL"} and "ESTADO DE MATO GROSSO" in robo.CNPJ_CONHECIDO
+        assert robo.orgao_publico("INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]") is None
+
+
+def test_tipos_de_anexo_por_tribunal():
+    """O PJe do TRF1 não tem 'Documento de comprovação' (o do TJMT): lá é 'Documento Comprobatório'."""
+    arq = os.path.join(tempfile.mkdtemp(), "escritorio.json")
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump({"anexo_demais": "Outros documentos"}, f)  # o do TJMT, na raiz
+    with guardando_regras(), mock.patch.object(robo, "ARQUIVO_ESCRITORIO", arq):
+        robo.usar_tribunal("TRF1")  # não herda o do TJMT
+        assert (robo.tipo_do_anexo(0), robo.tipo_do_anexo(1)) == ("Documento de Identificação", "Documento Comprobatório")
+        robo.usar_tribunal("TJMT")
+        assert (robo.tipo_do_anexo(0), robo.tipo_do_anexo(1)) == ("Documento de Identificação", "Outros documentos")
+        with open(arq, "w", encoding="utf-8") as f:
+            json.dump({"tribunais": {"TRF1": {"anexo_demais": "Documentos Diversos"}}}, f)
+        robo.usar_tribunal("TRF1")
+        assert robo.tipo_do_anexo(1) == "Documentos Diversos"
+        robo.usar_tribunal("TJMT")
+        assert robo.tipo_do_anexo(1) == "Documento de comprovação"  # sem nada na raiz: o de sempre
+
+
+def test_tjmt_ignora_orgaos_publicos_na_raiz():
+    """Arquivo editado à mão (ou de uma versão de antes): o TJMT não tem órgãos públicos, nem que a chave esteja lá."""
+    arq = os.path.join(tempfile.mkdtemp(), "escritorio.json")
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump({"orgaos_publicos": {"BANCO": "BANCO X"}}, f)
+    with guardando_regras(), mock.patch.object(robo, "ARQUIVO_ESCRITORIO", arq):
+        robo.usar_tribunal("TJMT")
+        assert robo.ORGAOS_PUBLICOS == {} and robo.identificar_pessoa("BANCO X", "11222333000181") == "JURÍDICA"
+
+
+def test_orgao_publico_ignora_linha_vazia_da_lista():
+    with guardando_regras(), mock.patch.object(robo, "ORGAOS_PUBLICOS", {"": "INSS", "UNIAO": "", "INSS": "INSTITUTO NACIONAL DO SEGURO SOCIAL"}):
+        assert robo.orgao_publico("FULANO DE TAL") is None
+        assert robo.orgao_publico("UNIAO FEDERAL") is None
+        assert robo.orgao_publico("INSS") == "INSTITUTO NACIONAL DO SEGURO SOCIAL"
+
+
+def test_sem_escritorio_json_tjmt_volta_as_regras_de_fabrica():
+    falta = os.path.join(tempfile.mkdtemp(), "nao_existe.json")
+    with guardando_regras(), mock.patch.object(robo, "ARQUIVO_ESCRITORIO", falta):
+        robo.usar_tribunal("TJMT")
+        fabrica = {n: copy.deepcopy(getattr(robo, n)) for n in REGRAS_DO_ESCRITORIO}
+        assert robo.CNPJ_CONHECIDO == {"ESTADO DE MATO GROSSO": "03507415000144"} and robo.DICIONARIO
+        robo.usar_tribunal("TRF1")
+        assert robo.CNPJ_CONHECIDO == {} and robo.DICIONARIO == []
+        robo.usar_tribunal("TJMT")
+        assert {n: getattr(robo, n) for n in REGRAS_DO_ESCRITORIO} == fabrica
+
+
+TEXTO_TRF1 = ("EXCELENTÍSSIMA SENHORA DOUTORA JUÍZA FEDERAL DO JUIZADO ESPECIAL CÍVEL DA SUBSEÇÃO JUDICIÁRIA FEDERAL "
+              "DE CÁCERES ESTADO DE MATO GROSSO FULANA DE TAL SOUZA, brasileira, ... inscrita no Cadastro Pessoas Físicas "
+              "[CPF] sob o nº 529.982.247-25, residente e domiciliada na Rua Um, n° 1, Bairro Centro, Cáceres/Mato Grosso, "
+              "Código Endereçamento Postal [CEP]: 78200-000, ... propor AÇÃO DECLARATÓRIA INEXISTÊNCIA DE DÉBITO em desfavor "
+              "de ASSOCIAÇÃO EXEMPLO DE APOSENTADOS [AEA], pessoa jurídica de direito privado, inscrita no Cadastro Nacional "
+              "Pessoas Jurídicas [CNPJ] sob o nº 11.222.333/0001-81, com endereço na Rua Dois, e INSTITUTO NACIONAL DO "
+              "SEGURO SOCIAL [INSS], Autarquia Federal, inscrita no Cadastro Nacional Pessoas Jurídicas [CNPJ] sob o n° "
+              "29979.036.0442-70, com endereço na Avenida Três, o que faz pelos motivos ... a Requerente ... justiça "
+              "gratuita ... Do Valor da Causa Dá-se ... o valor de R$ 8.000,00 [Oito mil reais]")
+JURISDICOES_MT_TRF1 = ["Seção Judiciária de Mato Grosso", "Subseção Judiciária de Barra do Garças-MT",
+                       "Subseção Judiciária de Cáceres-MT", "Subseção Judiciária de Diamantino-MT",
+                       "Subseção Judiciária de Juína-MT", "Subseção Judiciária de Rondonópolis-MT",
+                       "Subseção Judiciária de Sinop-MT"]  # as 7 de Mato Grosso, como o PJe do TRF1 escreve
+MAPA_TRF1 = {"DIREITO DO CONSUMIDOR": {"jurisdicoes": {j: ["JEF"] for j in JURISDICOES_MT_TRF1},
+                                       "classes": {"JEF": ["PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)"]}}}
+
+
+def test_inicial_do_trf1_com_dois_reus():
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        with mock.patch.object(robo, "mapa_pje", lambda: MAPA_TRF1):
+            d, motivos = robo.identificar(TEXTO_TRF1, "X.pdf")
+    assert d["nome completo"] == "FULANA DE TAL SOUZA" and d["cpf"] == "529.982.247-25"
+    assert d["jurisdição"] == "Subseção Judiciária de Cáceres-MT" and d["valor da causa"] == "8.000,00"
+    assert (d["entidade"], d["cnpj"]) == ("ASSOCIAÇÃO EXEMPLO DE APOSENTADOS [AEA]", "11.222.333/0001-81")
+    assert d["entidade 2"] == "INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]" and d["cnpj 2"] == "29.979.036/0442-70"
+    assert d["pessoa passivo 2"] == "ÓRGÃO PÚBLICO" and "INSTITUTO NACIONAL DO SEGURO SOCIAL' e escolhe a linha do CNPJ" in motivos["cnpj 2"]
+    assert (d["tipo ativo"], d["tipo passivo"], d["juízo 100% digital"]) == ("AUTOR", "REU", "SIM")
+
+
+def test_trf1_reu_conhecido_marcado_sempre_usa_o_cnpj_cadastrado():
+    """Como no TJMT, para cada réu: "Sempre" nos Réus conhecidos vence o CNPJ da peça, e o motivo diz isso."""
+    conhecidos = {"ASSOCIAÇÃO EXEMPLO DE APOSENTADOS [AEA]": "11222333000181",
+                  "INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]": "29979036044270"}
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        with mock.patch.multiple(robo, mapa_pje=lambda: MAPA_TRF1, CNPJ_CONHECIDO=conhecidos, CNPJ_SEMPRE=set(conhecidos)):
+            d, motivos = robo.identificar(TEXTO_TRF1, "X.pdf")
+            assert d["cnpj"] is None and d["cnpj 2"] is None  # preparar() e parte() usam o cadastrado
+            assert "marcado para usar sempre" in motivos["cnpj"] and "11.222.333/0001-81" in motivos["cnpj"]
+            assert "marcado para usar sempre" in motivos["cnpj 2"] and "29.979.036/0442-70" in motivos["cnpj 2"]
+            assert d["pessoa passivo 2"] == "ÓRGÃO PÚBLICO"
+            robo.CNPJ_SEMPRE = {"INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]"}
+            d, motivos = robo.identificar(TEXTO_TRF1, "X.pdf")
+            assert d["cnpj"] == "11.222.333/0001-81" and "cnpj" not in motivos and d["cnpj 2"] is None
+
+
+def test_jurisdicao_do_trf1_tira_subsecao_e_uf_e_nao_confunde_com_mato_grosso():
+    assert robo.escolher_jurisdicao("JUÍZA FEDERAL DA SUBSEÇÃO JUDICIÁRIA FEDERAL DE CÁCERES ESTADO DE MATO GROSSO",
+                                    JURISDICOES_MT_TRF1) == "Subseção Judiciária de Cáceres-MT"
+    assert robo.escolher_jurisdicao("JUÍZO DA SUBSEÇÃO JUDICIÁRIA DE BARRA DO GARÇAS", JURISDICOES_MT_TRF1) == \
+        "Subseção Judiciária de Barra do Garças-MT"
+    assert robo.escolher_jurisdicao("JUÍZO FEDERAL ESTADO DE MATO GROSSO", JURISDICOES_MT_TRF1) is None
+    assert robo.escolher_jurisdicao("COMARCA DE CÁCERES", ["CÁCERES CÍVEL", "CÁCERES JUIZADOS"]) == "CÁCERES CÍVEL"
+
+
+def test_inicial_do_trf1_no_mapa_real():
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")  # carrega sistema/mapa_pje_trf1.json
+        d, _ = robo.identificar(TEXTO_TRF1, "X.pdf")
+    assert d["jurisdição"] == "Subseção Judiciária de Cáceres-MT"
+    assert d["classe judicial"] == "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)"
+
+
+def test_inicial_do_trf1_com_tres_reus():
+    tres = TEXTO_TRF1.replace(", o que faz", ", e UNIÃO FEDERAL, pessoa jurídica de direito público, o que faz")
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        d, _ = robo.identificar(tres, "X.pdf")
+    assert d["entidade 3"] == "UNIÃO FEDERAL" and d["pessoa passivo 3"] == "ÓRGÃO PÚBLICO"
+
+
+def test_trf1_sem_reu_achado_ainda_e_autor_reu_e_digital():
+    sem_reu = TEXTO_TRF1.replace("em desfavor de", "contra")
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        d, motivos = robo.identificar(sem_reu, "X.pdf")
+    assert d["entidade"] is None and "entidade 2" not in d
+    assert (d["tipo ativo"], d["tipo passivo"], d["juízo 100% digital"]) == ("AUTOR", "REU", "SIM")
+    assert motivos["tipo ativo"] == "no TRF1 é sempre AUTOR e REU"
+
+
+def test_tjmt_continua_com_um_reu():
+    d, _ = robo.identificar(TEXTO_TRF1, "X.pdf")  # chave em TJMT
+    assert "entidade 2" not in d and "juízo 100% digital" not in d and d.get("tipo ativo") != "AUTOR"
+
+
+# ---------- cliente com vários réus (TRF1) ----------
+
+AEA = {"entidade": "ASSOCIAÇÃO EXEMPLO AEA", "cnpj": "11.222.333/0001-81"}
+INICIAL_DOIS_REUS = {**AEA, "entidade 2": "INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS", "cnpj 2": None,
+                     "tipo ativo": "AUTOR", "tipo passivo": "REU", "juízo 100% digital": "SIM"}
+
+
+def preparar_trf1(correcoes=None, inicial=INICIAL_DOIS_REUS):
+    """prepara uma pasta do TRF1 (docx com tipo ativo REQUERENTE) e devolve o cliente; usa a pasta e as regras fora do teste"""
+    pasta = pasta_de_cliente(OBRIGATORIOS | AEA | {"tipo ativo": "REQUERENTE"})
+    if correcoes:
+        robo.salvar_correcoes(pasta, correcoes)
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        with mock.patch.object(robo, "dados_da_inicial", lambda c: dict(inicial)):
+            return robo.preparar(pasta)
+
+
+def test_reu_tirado_nao_aparece_nas_pendencias():
+    """Réu 2 tirado na ficha: o CNPJ e o tipo de pessoa dele, que vieram da inicial, não entram no "confira"."""
+    cliente = {**CLIENTE, "dados": {"entidade 2": "", "cnpj 2": "11.222.333/0001-81", "pessoa passivo 2": "JURÍDICA",
+                                    "valor da causa": "1.000,00"},
+               "origem": {"entidade 2": "corrigido", "cnpj 2": "inicial", "pessoa passivo 2": "regra", "valor da causa": "inicial"}}
+    with mock.patch.multiple(robo, ETAPAS=[], ASSINAR=False, continuar_rascunho=lambda p: None, log=lambda t: None):
+        pendencias = robo.cadastrar(cliente)
+    assert "Tirado da inicial, confira: valor da causa (1.000,00)." in pendencias
+    assert not any("cnpj 2" in p or "pessoa passivo 2" in p for p in pendencias), pendencias
+
+
+def test_preparar_trf1_com_dois_reus():
+    dados = preparar_trf1()["dados"]
+    assert dados["tipo ativo"] == "AUTOR" and dados["tipo passivo"] == "REU"
+    assert robo.numeros_dos_reus(dados) == [1, 2]
+    assert dados["pessoa passivo 2"] == "ÓRGÃO PÚBLICO" and dados["pessoa passivo"] == "JURÍDICA"
+    assert robo.chaves_do_reu(1) == ("pessoa passivo", "entidade", "cnpj")
+    assert robo.chaves_do_reu(3) == ("pessoa passivo 3", "entidade 3", "cnpj 3")
+
+
+def test_correcao_vale_mais_que_autor_reu():
+    assert preparar_trf1({"tipo ativo": "LITISCONSORTE"})["dados"]["tipo ativo"] == "LITISCONSORTE"
+
+
+def test_reu_tirado_na_ficha_nao_volta():
+    assert robo.numeros_dos_reus(preparar_trf1({"entidade 2": ""})["dados"]) == [1]
+
+
+def test_reu_acrescentado_na_ficha():
+    dados = preparar_trf1({"entidade 3": "EMPRESA X", "cnpj 3": "11.222.333/0001-81"})["dados"]
+    assert robo.numeros_dos_reus(dados) == [1, 2, 3] and dados["pessoa passivo 3"] == "JURÍDICA"
+    try:
+        preparar_trf1({"entidade 3": "EMPRESA X", "cnpj 3": "123"})
+        assert False, "devia parar: CNPJ do réu 3 inválido"
+    except SystemExit as e:
+        assert "CNPJ" in str(e)
+
+
+def test_reu_sem_cnpj_so_vale_para_orgao_publico_no_trf1():
+    try:
+        preparar_trf1({"entidade 3": "EMPRESA X"})
+        assert False, "devia parar: réu 3 sem CNPJ"
+    except SystemExit as e:
+        assert "EMPRESA X" in str(e)
+
+
+def test_erro_no_valor_reus_e_juizo_digital():
+    assert "inválido" in robo.erro_no_valor("cnpj 2", "11.222.333/0001-80")
+    assert robo.erro_no_valor("cnpj 2", "11.222.333/0001-81") == ""
+    assert robo.erro_no_valor("juízo 100% digital", "TALVEZ") != ""
+    assert robo.erro_no_valor("juízo 100% digital", "SIM") == ""
+
+
+def test_pessoas_do_processo_no_tjmt_sao_so_as_duas_partes():
+    assert robo.pessoas_do_processo({"entidade 2": "ALGUÉM"}) == [("pessoa ativo", "nome completo", "cpf"),
+                                                                    ("pessoa passivo", "entidade", "cnpj")]
+
+
+# ---------- vincular no PJe do TRF1 (réus a mais, órgão público pelo nome, juízo 100% digital) ----------
+
+class PaginaDeOrgaos:
+    """A tabela de resultado do órgão público do TRF1: `paginas` = lista de páginas, cada uma com linhas (nome, cnpj)."""
+    def __init__(self, paginas, total=None):
+        self.paginas, self.atual = paginas, 0
+        self.total = total or sum(len(p) for p in paginas)
+
+    def linha(self, i, nome, cnpj):
+        celulas = [mock.Mock(inner_text=lambda c=c: c) for c in ("", nome, "Jurídica", cnpj)]
+        radio = mock.Mock(**{"get_attribute.return_value": f"preCadastroPessoaFisicaForm:orgaoPublicoList:{i}:radionButtonOrgao"})
+        return mock.Mock(**{"query_selector_all.return_value": celulas, "query_selector.return_value": radio})
+
+    def query_selector_all(self, seletor):
+        assert seletor == robo.SEL_ORGAO_RESULTADO
+        return [self.linha(i, n, c) for i, (n, c) in enumerate(self.paginas[self.atual], self.atual * 5)]
+
+    def inner_text(self, seletor):
+        return f"{self.total} resultados encontrados"
+
+
+def rodar_orgao(paginas, busca="INSTITUTO NACIONAL DO SEGURO SOCIAL", cnpj=None, total=None, esperas=None):
+    """orgao_publico_pelo_nome() com o PJe trocado. Devolve (ações, Problema ou None). A seta de página é clicada
+    direto (("seta",)), sem clicar(); `esperas` recebe o tempo de cada espera."""
+    pagina, acoes = PaginaDeOrgaos(paginas, total), []
+    def proxima():
+        acoes.append(("seta",))
+        pagina.atual = min(pagina.atual + 1, len(paginas) - 1)  # na última página a seta não muda nada
+    def esperar_ate(condicao, timeout=30, intervalo=0.25):
+        if esperas is not None:
+            esperas.append(timeout)
+        if not condicao():
+            raise robo.TempoEsgotado("sem mudança")
+        return True
+    campo = mock.Mock(**{"fill.side_effect": lambda v: acoes.append(("fill", v))})
+    seta = mock.Mock(**{"click.side_effect": proxima})
+    with mock.patch.multiple(robo, clicar=lambda d, s: acoes.append(("clicar", s)), esperar_ate=esperar_ate,
+                             visivel=lambda d, s: seta if s == robo.SEL_ORGAO_PROXIMA else campo,
+                             log=lambda texto: acoes.append(("log", texto)),
+                             vincular=lambda d, *a: acoes.append(("vincular",) + a)):
+        try:
+            robo.orgao_publico_pelo_nome(pagina, busca, "gridPartesPoloPassivoList", cnpj)
+            return acoes, None
+        except robo.Problema as e:
+            return acoes, e
+
+
+def test_orgao_do_trf1_passa_as_paginas_ate_o_cnpj():
+    paginas = [[("INSS A", "29.979.036/0001-40"), ("INSS B", "29.979.036/0002-21")],
+               [("INSS C", "29.979.036/0100-00"), ("INSS D", "29.979.036/0442-70")]]
+    acoes, problema = rodar_orgao(paginas, cnpj="29.979.036/0442-70")
+    assert problema is None
+    assert acoes == [("fill", "INSTITUTO NACIONAL DO SEGURO SOCIAL"), ("clicar", robo.SEL_ORGAO_PESQUISAR),
+                     ("seta",),
+                     ("clicar", "[id='preCadastroPessoaFisicaForm:orgaoPublicoList:6:radionButtonOrgao'] a"),
+                     ("vincular", robo.SEL_ORGAO_INSERIR, "gridPartesPoloPassivoList", "29.979.036/0442-70")]
+
+
+def test_orgao_do_trf1_cnpj_na_primeira_pagina_nao_passa_pagina():
+    acoes, problema = rodar_orgao([[("INSS A", "29.979.036/0001-40")], [("INSS B", "1")]], cnpj="29.979.036/0001-40")
+    assert problema is None and ("seta",) not in acoes
+
+
+def test_orgao_do_trf1_cnpj_que_nao_aparece_pausa():
+    paginas = [[("INSS A", "29.979.036/0001-40")], [("INSS B", "29.979.036/0002-21")]]
+    acoes, problema = rodar_orgao(paginas, cnpj="29.979.036/0442-70", total=652)
+    assert "Não achei o CNPJ 29.979.036/0442-70 entre os 652 resultados de 'INSTITUTO NACIONAL DO SEGURO SOCIAL'" in str(problema)
+    assert "clique em Inserir e depois em Continuar" in str(problema)
+    assert acoes.count(("seta",)) == 2 and not any(a[0] == "vincular" for a in acoes)
+
+
+def test_orgao_do_trf1_para_no_limite_de_paginas():
+    class SemFim(PaginaDeOrgaos):
+        def query_selector_all(self, seletor):
+            return [self.linha(0, "INSS", f"00.000.000/{self.atual:04d}-00")]
+    pagina, cliques = SemFim([[]]), []
+    def proxima():
+        cliques.append(robo.SEL_ORGAO_PROXIMA)
+        pagina.atual += 1
+    seta = mock.Mock(**{"click.side_effect": proxima})
+    with mock.patch.multiple(robo, clicar=lambda d, s: None, esperar_ate=lambda c, *a, **k: c(), MAX_PAGINAS_ORGAO=3,
+                             visivel=lambda d, s: seta if s == robo.SEL_ORGAO_PROXIMA else mock.Mock(),
+                             vincular=lambda *a: None, log=lambda t: None):
+        try:
+            robo.orgao_publico_pelo_nome(pagina, "INSS", "grade", "99.999.999/9999-99")
+            assert False, "devia pausar"
+        except robo.Problema:
+            pass
+    assert cliques.count(robo.SEL_ORGAO_PROXIMA) <= 3
+
+
+def test_orgao_do_trf1_passa_pagina_sem_pausa_e_avisa_a_cada_10():
+    """O INSS tem 131 páginas: a seta vai direto (sem o destaque e a pausa de clicar), espera até 10 s a tabela mudar
+    e o log ganha uma linha a cada 10 páginas. A linha escolhida e o Inserir continuam com clicar()."""
+    paginas = [[(f"INSS {i}", f"29.979.036/{i:04d}-00")] for i in range(24)] + [[("INSS D", "29.979.036/0442-70")]]
+    esperas = []
+    acoes, problema = rodar_orgao(paginas, cnpj="29.979.036/0442-70", esperas=esperas)
+    assert problema is None and acoes.count(("seta",)) == 24 and ("clicar", robo.SEL_ORGAO_PROXIMA) not in acoes
+    assert set(esperas) == {10}
+    assert [a[1] for a in acoes if a[0] == "log"] == [
+        "    Procurando o CNPJ 29.979.036/0442-70: página 10 (25 resultados)...",
+        "    Procurando o CNPJ 29.979.036/0442-70: página 20 (25 resultados)..."]
+    assert acoes[-2] == ("clicar", "[id='preCadastroPessoaFisicaForm:orgaoPublicoList:120:radionButtonOrgao'] a")
+    with mock.patch.object(robo, "parar", True):  # Parar no meio das páginas
+        try:
+            rodar_orgao(paginas, cnpj="29.979.036/0442-70")
+            assert False, "devia parar"
+        except SystemExit as e:
+            assert "Parado" in str(e)
+
+
+def test_orgao_do_trf1_compara_so_os_digitos_do_cnpj():
+    acoes, problema = rodar_orgao([[("INSS A", "29.979.036/0001-40")], [("INSS D", "29979036044270\u00a0")]],
+                                  cnpj="29.979.036/0442-70")  # a tabela sem máscara (e com espaço do HTML)
+    assert problema is None
+    assert acoes[-1] == ("vincular", robo.SEL_ORGAO_INSERIR, "gridPartesPoloPassivoList", "29.979.036/0442-70")
+
+
+def test_orgao_do_trf1_sem_cnpj_so_pega_se_for_um():
+    acoes, problema = rodar_orgao([[("INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS", "29.979.036/0001-40")]], busca="INSS")
+    # a grade confere pelo CNPJ da linha escolhida: refazer a etapa não vincula o mesmo órgão duas vezes
+    assert problema is None and acoes[-1] == ("vincular", robo.SEL_ORGAO_INSERIR, "gridPartesPoloPassivoList", "29.979.036/0001-40")
+    assert ("seta",) not in acoes
+    acoes, problema = rodar_orgao([[("UNIAO FEDERAL (FAZENDA NACIONAL)", "00.394.460/0001-41"),
+                                    ("UNIÃO FEDERAL", "26.994.558/0001-23")]], busca="UNIÃO FEDERAL")
+    assert "UNIAO FEDERAL (FAZENDA NACIONAL)" in str(problema) and "26.994.558/0001-23" in str(problema)
+    assert "Escolha o certo, clique em Inserir e depois em Continuar" in str(problema)
+    acoes, problema = rodar_orgao([[]], busca="NADA")
+    assert problema and not any(a[0] == "vincular" for a in acoes)
+
+
+def rodar_parte_trf1(dados, n=1, ja=False):
+    """parte() no TRF1 com o PJe trocado. Devolve (ações, o que ja_vinculado procurou)."""
+    acoes, procurou = [], []
+    grava = lambda tipo: (lambda d, *a: acoes.append((tipo,) + a))
+    with guardando_regras():
+        robo.usar_tribunal("TRF1")
+        with mock.patch.multiple(robo, ja_vinculado=lambda d, g, nome: procurou.append(nome) or ja,
+                                 abrir_modal_parte=grava("modal"), escolher_pessoa=grava("pessoa"), clicar=grava("clicar"),
+                                 digitar=grava("digitar"), vincular=grava("vincular"), saida=lambda l: None,
+                                 orgao_publico_pelo_nome=grava("orgao"), pessoa_juridica=grava("empresa")):
+            robo.parte(None, dados, "P", n)
+    return acoes, procurou
+
+
+def test_orgao_publico_no_trf1_pelo_nome():
+    dados = {"tipo passivo": "REU", "pessoa passivo 2": "ÓRGÃO PÚBLICO", "entidade 2": "INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]",
+             "cnpj 2": "29.979.036/0442-70"}
+    acoes, procurou = rodar_parte_trf1(dados, 2)
+    assert procurou == ["29.979.036/0442-70"]  # a grade mostra "... - CNPJ: 29.979.036/0442-70 (REU)"
+    assert ("clicar", "input[id$='isOrgaoPublico1SelectOneRadio:0']") in acoes
+    assert acoes[-1] == ("orgao", "INSTITUTO NACIONAL DO SEGURO SOCIAL", "gridPartesPoloPassivoList", "29.979.036/0442-70")
+    assert not any(a[0] == "digitar" for a in acoes)
+    acoes, procurou = rodar_parte_trf1({**dados, "cnpj 2": None}, 2)  # sem CNPJ: confere pelo nome da busca
+    assert procurou == ["INSTITUTO NACIONAL DO SEGURO SOCIAL"] and acoes[-1][-1] is None
+    acoes, _ = rodar_parte_trf1(dados, 2, ja=True)
+    assert not any(a[0] in ("modal", "orgao") for a in acoes)
+
+
+def test_parte_passiva_usa_os_campos_do_reu_n():
+    dados = {"tipo passivo": "REU", "pessoa passivo": "JURÍDICA", "entidade": "A", "cnpj": "11.222.333/0001-81",
+             "pessoa passivo 2": "ÓRGÃO PÚBLICO", "entidade 2": "IBAMA", "cnpj 2": None}
+    acoes, procurou = rodar_parte_trf1(dados, 1)
+    assert procurou == ["11.222.333/0001-81"] and acoes[-1] == ("empresa", "A", "11222333000181", "gridPartesPoloPassivoList", "")
+    acoes, procurou = rodar_parte_trf1(dados, 2)
+    assert procurou == ["IBAMA"] and acoes[-1][:2] == ("orgao", "IBAMA")
+
+
+def test_partes_passivas_vincula_cada_reu():
+    dados = {"entidade": "A", "entidade 2": "B", "entidade 3": ""}
+    chamadas = []
+    with guardando_regras(), mock.patch.object(robo, "parte", lambda d, dd, polo, n=1: chamadas.append((polo, n))):
+        robo.usar_tribunal("TRF1")
+        robo.partes_passivas(None, dados)
+        assert chamadas == [("P", 1), ("P", 2)]
+        chamadas.clear()
+        robo.usar_tribunal("TJMT")  # no TJMT só existe um réu
+        robo.partes_passivas(None, dados)
+        assert chamadas == [("P", 1)]
+
+
+def test_etapa_do_polo_passivo_chama_partes_passivas():
+    chamadas = []
+    with mock.patch.object(robo, "partes_passivas", lambda d, dados: chamadas.append(dados)):
+        etapa = next(f for nome, f in robo.ETAPAS if nome == "Partes - polo passivo")
+        etapa(None, {"dados": {"x": 1}}, False)
+    assert chamadas == [{"x": 1}]
+
+
+def test_orgaos_padrao_do_trf1_sao_os_nomes_que_o_pje_acha():
+    padrao = robo.tribunais.TRIBUNAIS["TRF1"]["orgaos_padrao"]
+    assert padrao["INSS"] == "INSTITUTO NACIONAL DO SEGURO SOCIAL"
+    assert padrao["FAZENDA NACIONAL"] == "UNIAO FEDERAL (FAZENDA NACIONAL)"
+    assert padrao["CEF"] == "CAIXA ECONOMICA FEDERAL" and padrao["UNIÃO FEDERAL"] == "UNIÃO FEDERAL" and padrao["IBAMA"] == "IBAMA"
+
+
+def test_juizo_digital_marca_sim_e_nao():
+    def rodar(tribunal, valor):
+        cliques = []
+        with guardando_regras(), mock.patch.object(robo, "clicar", lambda d, s: cliques.append(s)):
+            robo.usar_tribunal(tribunal)
+            robo.juizo_digital(None, {"juízo 100% digital": valor})
+        return cliques
+    assert rodar("TRF1", "SIM") == ["input[id$='solicitadoJuizo100PorCentoDigitalSelectOneRadio:0']"]
+    assert rodar("TRF1", "NÃO") == ["input[id$='solicitadoJuizo100PorCentoDigitalSelectOneRadio:1']"]
+    assert rodar("TJMT", "SIM") == []
+
+
+def test_assunto_com_varios_codigos_entra_na_ordem():
+    """TRF1: o 7779 é complementar e o PJe só aceita depois de um que não seja (ex.: "7780, 7779")."""
+    def rodar(texto, ja_no_processo=()):
+        digitados, no_processo = [], list(ja_no_processo)
+        campo = mock.Mock(**{"fill.side_effect": lambda c: (digitados.append(c), no_processo.append(c))})
+        d = mock.Mock(**{"query_selector_all.side_effect":
+                         lambda s: [1] if "l_processoAssunto" in s and any(f"'{c}'" in s for c in no_processo) else []})
+        with mock.patch.object(robo, "clicar", lambda d, s: None), mock.patch.object(robo, "aguardar", lambda d: None), \
+             mock.patch.object(robo, "visivel", lambda d, s, timeout=30: campo), \
+             mock.patch.object(robo, "esperar_ate", lambda c, *a, **k: c()):
+            robo.assunto(d, {"assunto principal": texto})
+        return digitados
+    assert rodar("1156 - DIREITO DO CONSUMIDOR, 7779 - Indenização por Dano Moral") == ["1156", "7779"]
+    assert rodar("1156; 7779") == ["1156", "7779"]
+    assert rodar("10433 - Indenização por Dano Moral") == ["10433"]
+    assert rodar("1156, 7779", ja_no_processo=["1156"]) == ["7779"]  # refazendo a etapa: não repete
+
+
+def test_assunto_que_o_pje_nao_acha_pausa_dizendo_o_codigo():
+    """1156 é só a categoria (DIREITO DO CONSUMIDOR): a pesquisa dá 0 resultados. Pausa direto com o código,
+    em vez de 3 tentativas de 30 s com 'tempo esgotado'."""
+    def visivel(d, s, timeout=30):
+        if "Adicionar" in s:
+            raise robo.TempoEsgotado("sem linha")
+        return mock.Mock()
+    d = mock.Mock(**{"query_selector_all.return_value": []})
+    with mock.patch.object(robo, "clicar", lambda d, s: None), mock.patch.object(robo, "visivel", visivel):
+        try:
+            robo.assunto(d, {"assunto principal": "1156 - DIREITO DO CONSUMIDOR"})
+            assert False, "devia pausar"
+        except robo.Problema as e:
+            assert "1156" in str(e) and "Ajustes" in str(e)
+
+
+def test_trf1_marca_o_endereco_para_usar_no_processo():
+    """No TRF1 o 'Usar no processo' do endereço vem desmarcado (o PJe recusa vincular); no TJMT já vem marcado."""
+    def rodar(tribunal, marcado):
+        caixa = mock.Mock(**{"is_checked.return_value": marcado})
+        linha = mock.Mock(**{"inner_text.return_value": "78216-581 Rua Inventada", "query_selector.return_value": caixa})
+        d = mock.Mock(**{"query_selector_all.return_value": [linha]})
+        with guardando_regras(), mock.patch.object(robo, "aguardar", lambda d: None), \
+             mock.patch.object(robo, "destacar", lambda e: None):
+            robo.usar_tribunal(tribunal)
+            robo.usar_endereco_no_processo(d)
+        return caixa.click.call_count
+    assert rodar("TRF1", marcado=False) == 1
+    assert rodar("TRF1", marcado=True) == 0
+    assert rodar("TJMT", marcado=False) == 0  # TJMT: clicar desmarca/dá erro, não mexe
+
+
+def test_empresa_e_vinculada_sozinha():
+    """Pessoa jurídica (não órgão público): pesquisa o CNPJ, Confirmar, razão social, endereço e Vincular.
+    Antes o robô pausava depois de pesquisar (TRF1, 18/12/2026)."""
+    feito = []
+    def esperar(condicao, *a):
+        r = condicao()
+        return r if r else (_ for _ in ()).throw(robo.TempoEsgotado("x"))
+    nome_pj = mock.Mock(is_visible=lambda: True)
+    d = mock.Mock(query_selector_all=lambda s: [nome_pj] if s.endswith("dsNomePJ']") else [], query_selector=lambda s: None)
+    with mock.patch.multiple(robo, clicar=lambda d, s: feito.append(re.search(r"[\w:]+(?='\])", s)[0].split(":")[-1]),
+                             digitar=lambda d, s, t: feito.append(("digitar", t)), esperar_ate=esperar,
+                             valor=lambda e: "EMPRESA INVENTADA LTDA", aguardar=lambda d: None,
+                             opcoes_validas=lambda d, s: ["EMPRESA INVENTADA LTDA", "OUTRA"],
+                             escolher=lambda d, s, t: feito.append(("razão social", t)),
+                             conferir_endereco=lambda d, nome, endereco="": feito.append("endereço"),
+                             vincular=lambda d, b, g, n: feito.append(("vincular", n)), saida=lambda linha: None):
+        robo.pessoa_juridica(d, "EMPRESA INVENTADA", "11222333000181", "gridPolo")
+    assert feito == ["1", ("digitar", "11222333000181"), "pesquisarDocumentoPrincipal", "btnConfirmarCadastro",
+                     ("razão social", "EMPRESA INVENTADA LTDA"),
+                     "endereço", ("vincular", "11.222.333/0001-81")], feito
+
+
+def test_endereco_de_cada_reu_vem_da_inicial():
+    trecho = ("EMPRESA INVENTADA LTDA, pessoa jurídica de direito privado, inscrita no Cadastro Nacional de Pessoas "
+              "Jurídicas [CNPJ] sob o nº 11.222.333/0001-81, com endereço na Quadra Inventada, nº 05 [Bloco F. Sala nº 2], "
+              "Bairro Centro, Brasília/Distrito Federal, Código Endereçamento Postal [CEP]: 70.040-010, e INSTITUTO "
+              "NACIONAL DO SEGURO SOCIAL [INSS], autarquia federal, o que faz pelos motivos")
+    reus = robo.reus_da_inicial(trecho)
+    assert reus[0] == ("EMPRESA INVENTADA LTDA", "11.222.333/0001-81",
+                       "Quadra Inventada, nº 05 [Bloco F. Sala nº 2], Bairro Centro, Brasília/Distrito Federal, CEP 70040-010")
+    assert reus[1][0] == "INSTITUTO NACIONAL DO SEGURO SOCIAL [INSS]" and reus[1][2] is None
+
+
+def test_trf1_usa_o_endereco_com_o_cep_da_inicial():
+    """Empresa ré (TRF1, 18/12/2026): o PJe tinha 5 endereços e o robô usou o 1º; a inicial dava outro (CEP 70040-010)."""
+    def rodar(tribunal, linhas, endereco):
+        caixas = [mock.Mock(**{"is_checked.return_value": False}) for _ in linhas]
+        lista = [mock.Mock(**{"inner_text.return_value": t, "query_selector.return_value": c}) for t, c in zip(linhas, caixas)]
+        cadastrou = []
+        def cadastrar(d, nome, end):
+            cadastrou.append(end)
+            novo = mock.Mock(**{"is_checked.return_value": False})
+            caixas.append(novo)
+            lista.append(mock.Mock(**{"inner_text.return_value": "70040-010 Quadra Inventada Centro 05", "query_selector.return_value": novo}))
+        d = mock.Mock(query_selector_all=lambda s: list(lista))
+        with guardando_regras(), mock.patch.multiple(robo, clicar=lambda d, s: None, aguardar=lambda d: None,
+                                                     destacar=lambda e: None, cadastrar_endereco=cadastrar,
+                                                     avisos=[], saida=lambda linha: None):
+            robo.usar_tribunal(tribunal)
+            robo.conferir_endereco(d, "EMPRESA", endereco)
+        return cadastrou, [c.click.call_count for c in caixas]
+    end = "Quadra Inventada, nº 05, Bairro Centro, Brasília/DF, CEP 70040-010"
+    assert rodar("TRF1", ["74063-010 Avenida X", "70040-010 Quadra Inventada"], end) == ([], [0, 1])  # a do CEP
+    assert rodar("TRF1", ["74063-010 Avenida X"], end) == ([end], [0, 1])  # não tem: cadastra e usa o novo
+    assert rodar("TRF1", ["74063-010 Avenida X"], "") == ([], [1])  # inicial sem endereço: o 1º, como antes
+    assert rodar("TJMT", ["74063-010 Avenida X"], end) == ([], [0])  # TJMT: não mexe no que já está lá
+
+
+def test_alerta_de_excluir_e_recusado():
+    """O robô aceitava todo alerta do navegador, inclusive 'Deseja confirmar a exclusão deste documento anexo?'
+    (18/12/2026, cadastro real no TRF1). Excluir nunca é com ele: recusa."""
+    for msg, aceita in (("Deseja confirmar a exclusão deste documento anexo?", False), ("Deseja excluir o assunto?", False),
+                        ("Remover a parte do processo?", False), ("O aplicativo PJeOffice não está disponível!", True)):
+        dialogo = mock.Mock(message=msg)
+        with mock.patch.object(robo, "alertas", []):
+            robo.responder_alerta(dialogo)
+        assert (dialogo.accept.called, dialogo.dismiss.called) == (aceita, not aceita), msg
+
+
+def test_rascunho_com_mais_documentos_que_a_pasta_pausa():
+    """Retomando o envio: o rascunho tem 10 e a pasta 9. Antes: IndexError (3 tentativas que recarregam a página)."""
+    with mock.patch.object(robo, "documentos_no_rascunho", lambda d: 10):
+        try:
+            robo.documentos(None, "inicial.pdf", [f"DOC 0{i}.pdf" for i in range(1, 9)], refazendo=True)
+            assert False, "devia pausar"
+        except robo.Problema as e:
+            assert "10" in str(e) and "9" in str(e)
 
 
 if __name__ == "__main__":
