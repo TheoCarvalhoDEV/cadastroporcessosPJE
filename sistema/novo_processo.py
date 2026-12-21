@@ -2047,12 +2047,13 @@ def tipo_do_anexo(i):
 
 
 def documentos_no_rascunho(d):
-    """Quantos documentos o rascunho já tem. Lê a aba 'Protocolar inicial', que só mostra (o robô não clica em nada nela)."""
+    """Quantos documentos o rascunho já tem. Lê a aba 'Protocolar inicial', que só mostra (o robô não clica em nada nela).
+    Espera o contador da lista: sem documento nenhum o PJe mostra '0 resultados encontrados' (página guardada numa
+    pausa), então contador ausente é aba ainda carregando. Contar 0 aí faria a etapa reenviar tudo em dobro."""
     clicar(d, "[id='informativo_lbl']")
-    esperar_ate(lambda: d.query_selector_all("xpath=//*[normalize-space()='Detalhes do processo']"))
-    total = d.query_selector_all("xpath=//table[@id='processoDocumentoGridList']"
-                                 "/following-sibling::span[contains(., 'resultados encontrados')]")
-    return int(re.match(r"\d+", total[0].inner_text().strip())[0]) if total else 0
+    contador = esperar_ate(lambda: d.query_selector("xpath=//table[@id='processoDocumentoGridList']"
+                                                    "/following-sibling::span[contains(., 'resultados encontrados')]"))
+    return int(re.match(r"\d+", contador.inner_text().strip())[0])
 
 
 def aba_documentos(d):
